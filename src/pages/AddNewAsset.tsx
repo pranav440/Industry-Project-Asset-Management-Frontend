@@ -18,6 +18,7 @@ interface FormState {
   custodian: string;
   custodianId: string;
   custodianDesignation: string;
+  custodianDepartment: string;
   purchaseDate: string;
   vendorName: string;
   totalCost: string;
@@ -50,6 +51,7 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
     custodian: '',
     custodianId: '',
     custodianDesignation: '',
+    custodianDepartment: '',
     purchaseDate: '',
     vendorName: '',
     totalCost: '',
@@ -71,6 +73,7 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
     assignedPersonId?: string | null;
     assignedPersonName?: string;
     assignedDesignation?: string | null;
+    assignedDepartment?: string | null;
     assignedLocation?: string;
     qrCodeValue?: string;
     qrCodeDataUrl?: string;
@@ -187,6 +190,9 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
       ...(formData.custodianDesignation.trim()
         ? { custodianDesignation: formData.custodianDesignation.trim() }
         : {}),
+      ...(formData.custodianDepartment.trim()
+        ? { custodianDepartment: formData.custodianDepartment.trim() }
+        : {}),
       purchaseDate: formData.purchaseDate,
       vendorName: formData.vendorName.trim(),
       totalCost: formData.totalCost.trim(),
@@ -208,6 +214,7 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
         assignedPersonId: result.custodian_id,
         assignedPersonName: result.custodian,
         assignedDesignation: result.custodian_designation,
+        assignedDepartment: result.custodian_department,
         assignedLocation: result.location,
         qrCodeValue: result.qr_code_value,
         qrCodeDataUrl: result.qr_code_data_url,
@@ -246,6 +253,7 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
       custodian: '',
       custodianId: '',
       custodianDesignation: '',
+      custodianDepartment: '',
       purchaseDate: '',
       vendorName: '',
       totalCost: '',
@@ -665,6 +673,23 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
                       <span className="material-symbols-outlined amx-input-icon">work</span>
                     </div>
                   </div>
+
+                  <div className="amx-form-group">
+                    <label className="amx-label" htmlFor="assignedPersonDepartmentInput">
+                      Assigned Person Department
+                    </label>
+                    <div className="amx-input-wrap">
+                      <input
+                        id="assignedPersonDepartmentInput"
+                        type="text"
+                        className="amx-input"
+                        placeholder="e.g., IT & Engineering"
+                        value={formData.custodianDepartment}
+                        onChange={(e) => handleInputChange('custodianDepartment', e.target.value)}
+                      />
+                      <span className="material-symbols-outlined amx-input-icon">apartment</span>
+                    </div>
+                  </div>
                 </div>
 
                 <div className="amx-info-banner">
@@ -1055,6 +1080,11 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
                           (formData.custodianDesignation.trim() || null);
                         return designation ? `${person} — ${designation}` : person;
                       })()}
+                    </div>
+                    <div>
+                      <strong>Assigned Department:</strong>{' '}
+                      {successInfo?.assignedDepartment ??
+                        (formData.custodianDepartment.trim() || 'Unassigned')}
                     </div>
                     <div>
                       <strong>Assigned Location:</strong>{' '}

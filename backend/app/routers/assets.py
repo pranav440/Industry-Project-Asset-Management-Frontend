@@ -5,7 +5,7 @@ import io
 import json
 import re
 import uuid
-from datetime import date as dt_date, datetime, time
+from datetime import date as dt_date, datetime, time, timezone
 from typing import Any
 
 import openpyxl
@@ -38,6 +38,7 @@ from app.schemas import (
     AssetOut,
     AssetQrScanRequest,
     AssetQrScanResponse,
+    AssetReassignCustodianRequest,
     AssetTransferOut,
     AssetTransferRequest,
     AssetUpdate,
@@ -46,6 +47,7 @@ from app.schemas import (
     AssetValuationResponse,
     AssetValuationSummary,
     AuditLogOut,
+    CustodianDirectoryEntry,
     MaintenanceHistoryOut,
     MaintenanceOut,
     MaintenanceCreate,
@@ -73,12 +75,14 @@ def _build_asset_qr_text(asset: Asset) -> str:
     person_id = (asset.custodian_id or "").strip() or "Unassigned"
     person_name = (asset.custodian or "").strip() or "Unassigned"
     designation = (asset.custodian_designation or "").strip()
+    department = (asset.custodian_department or "").strip() or "Unassigned"
     person_line = f"{person_name} — {designation}" if designation else person_name
     return (
         f"Asset ID: {asset.asset_id}\n"
         f"Assigned Person ID: {person_id}\n"
         f"Asset Name: {asset.name}\n"
         f"Assigned Person: {person_line}\n"
+        f"Assigned Department: {department}\n"
         f"Assigned Location: {asset.location}\n"
         f"Verification Token: {asset.qr_code_value}"
     )
@@ -117,7 +121,14 @@ def _parse_embedded_qr_fields(raw_qr: str) -> dict[str, str]:
         k, v = line.split(":", 1)
         key = k.strip().lower()
         val = v.strip()
-        if key in {"asset id", "assigned person id", "asset name", "assigned person", "assigned location"}:
+        if key in {
+            "asset id",
+            "assigned person id",
+            "asset name",
+            "assigned person",
+            "assigned department",
+            "assigned location",
+        }:
             fields[key] = val
     return fields
 
@@ -128,10 +139,12 @@ def _resolve_custodian_details(
     custodian: str | None,
     custodian_id: str | None,
     custodian_designation: str | None,
-) -> tuple[str, str | None, str | None]:
+    custodian_department: str | None = None,
+) -> tuple[str, str | None, str | None, str | None]:
     c_name = custodian.strip() if custodian and custodian.strip() else ""
     c_id = custodian_id.strip() if custodian_id and custodian_id.strip() else None
     c_desig = custodian_designation.strip() if custodian_designation and custodian_designation.strip() else None
+    c_dept = custodian_department.strip() if custodian_department and custodian_department.strip() else None
 
     matched_user: User | None = None
     if c_id:
@@ -159,8 +172,10 @@ def _resolve_custodian_details(
             c_id = matched_user.employee_id
         if not c_desig and getattr(matched_user, "designation", None):
             c_desig = matched_user.designation
+        if not c_dept and getattr(matched_user, "department", None):
+            c_dept = matched_user.department
 
-    return c_name or "Unassigned", c_id, c_desig
+    return c_name or "Unassigned", c_id, c_desig, c_dept
 
 
 def _to_datetime(value):
@@ -279,6 +294,8 @@ def _to_response_with_history(
         custodianId=asset.custodian_id,
         custodian_designation=asset.custodian_designation,
         custodianDesignation=asset.custodian_designation,
+        custodian_department=asset.custodian_department,
+        custodianDepartment=asset.custodian_department,
         purchase_date=asset.purchase_date.date(),
         vendor_name=asset.vendor_name,
         total_cost=asset.total_cost,
@@ -587,9 +604,9 @@ def scan_asset_qr(
     designation = (asset.custodian_designation or "").strip()
     person_display = f"{person_name} ({designation})" if designation else person_name
 
-    # Resolve department from custodian's User record if linked
-    department: str | None = None
-    if asset.custodian_id:
+    # Resolve department from stored asset record first, then custodian's User record if linked
+    department: str | None = (asset.custodian_department or "").strip() or None
+    if department is None and asset.custodian_id:
         u = db.scalar(select(User).where(func.lower(User.employee_id) == asset.custodian_id.lower()))
         if u is not None:
             department = u.department
@@ -608,6 +625,8 @@ def scan_asset_qr(
         if "asset name" in embedded and embedded["asset name"] != asset.name:
             stale_label = True
         if "assigned location" in embedded and embedded["assigned location"] != asset.location:
+            stale_label = True
+        if "assigned department" in embedded and embedded["assigned department"] != (department or "Unassigned"):
             stale_label = True
         if "assigned person" in embedded:
             expected_person_line = f"{person_name} — {designation}" if designation else person_name
@@ -636,6 +655,27 @@ def scan_asset_qr(
     )
 
 
+@router.get("/custodian-directory", response_model=list[CustodianDirectoryEntry])
+def list_custodian_directory(
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[CustodianDirectoryEntry]:
+    users = db.scalars(
+        select(User).where(User.is_active.is_(True)).order_by(User.full_name.asc())
+    ).all()
+    return [
+        CustodianDirectoryEntry(
+            id=u.id,
+            full_name=u.full_name,
+            employee_id=u.employee_id,
+            designation=u.designation,
+            department=u.department,
+            role=u.role.value,
+        )
+        for u in users
+    ]
+
+
 @router.get("/{asset_id}", response_model=AssetOut)
 def get_asset(
     asset_id: str,
@@ -654,11 +694,12 @@ def get_asset(
 def create_asset(body: AssetCreate, _admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AssetOut:
     asset_id = _asset_id(db)
     qr_value = f"assetmx:{asset_id}:{uuid.uuid4().hex}"
-    resolved_custodian, resolved_custodian_id, resolved_designation = _resolve_custodian_details(
+    resolved_custodian, resolved_custodian_id, resolved_designation, resolved_department = _resolve_custodian_details(
         db,
         custodian=body.custodian,
         custodian_id=body.custodian_id,
         custodian_designation=body.custodian_designation,
+        custodian_department=body.custodian_department,
     )
     asset = Asset(
         asset_id=asset_id,
@@ -670,6 +711,7 @@ def create_asset(body: AssetCreate, _admin: User = Depends(require_admin), db: S
         custodian=resolved_custodian,
         custodian_id=resolved_custodian_id,
         custodian_designation=resolved_designation,
+        custodian_department=resolved_department,
         purchase_date=_to_datetime(body.purchase_date),
         vendor_name=body.vendor_name.strip(),
         total_cost=body.total_cost.strip(),
@@ -775,11 +817,13 @@ async def bulk_upload_assets(
         serial_number = _get_val(row, "serial_number", "serial_no", "serial", "sn")
         raw_custodian_id = _get_val(row, "custodian_id", "assigned_person_id", "person_id", "employee_id")
         raw_designation = _get_val(row, "custodian_designation", "designation", "assigned_designation", "role")
-        resolved_custodian, resolved_custodian_id, resolved_designation = _resolve_custodian_details(
+        raw_department = _get_val(row, "custodian_department", "department", "assigned_department")
+        resolved_custodian, resolved_custodian_id, resolved_designation, resolved_department = _resolve_custodian_details(
             db,
             custodian=custodian,
             custodian_id=raw_custodian_id,
             custodian_designation=raw_designation,
+            custodian_department=raw_department,
         )
         vendor_name = _get_val(row, "vendor_name", "vendor", "supplier") or "Direct Vendor"
         total_cost = _get_val(row, "total_cost", "cost", "price", "amount") or "0.00"
@@ -817,6 +861,7 @@ async def bulk_upload_assets(
             custodian=resolved_custodian,
             custodian_id=resolved_custodian_id,
             custodian_designation=resolved_designation,
+            custodian_department=resolved_department,
             purchase_date=parsed_pdate,
             vendor_name=vendor_name,
             total_cost=total_cost,
@@ -865,7 +910,14 @@ def update_asset(
     if asset is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
     updates = body.model_dump(exclude_unset=True)
-    qr_fields = {"name", "location", "custodian", "custodian_id", "custodian_designation"}
+    qr_fields = {
+        "name",
+        "location",
+        "custodian",
+        "custodian_id",
+        "custodian_designation",
+        "custodian_department",
+    }
     refresh_qr = any(field in updates for field in qr_fields)
 
     for field, value in updates.items():
@@ -875,24 +927,110 @@ def update_asset(
             value = AssetStatus(value)
         elif isinstance(value, str):
             value = value.strip()
-            if field in {"custodian_id", "custodian_designation"} and not value:
+            if field in {"custodian_id", "custodian_designation", "custodian_department"} and not value:
                 value = None
         setattr(asset, field, value)
 
-    if any(field in updates for field in {"custodian", "custodian_id", "custodian_designation"}):
-        resolved_custodian, resolved_id, resolved_desig = _resolve_custodian_details(
+    if any(
+        field in updates
+        for field in {"custodian", "custodian_id", "custodian_designation", "custodian_department"}
+    ):
+        resolved_custodian, resolved_id, resolved_desig, resolved_dept = _resolve_custodian_details(
             db,
             custodian=asset.custodian,
             custodian_id=asset.custodian_id,
             custodian_designation=asset.custodian_designation,
+            custodian_department=asset.custodian_department,
         )
         asset.custodian = resolved_custodian
         asset.custodian_id = resolved_id
         asset.custodian_designation = resolved_desig
+        asset.custodian_department = resolved_dept
 
     if refresh_qr:
         asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(asset))
 
+    db.commit()
+    db.refresh(asset)
+    movements, audits, maintenance = _asset_history(db, asset)
+    return _to_response_with_history(asset, movements, audits, maintenance)
+
+
+@router.post("/{asset_id}/reassign-custodian", response_model=AssetOut)
+def reassign_custodian(
+    asset_id: str,
+    body: AssetReassignCustodianRequest,
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AssetOut:
+    custodian_input = body.custodian.strip()
+    if not custodian_input:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="New custodian name is required",
+        )
+
+    asset = db.scalar(select(Asset).where(Asset.asset_id == asset_id).with_for_update())
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    if asset.status == AssetStatus.disposed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Disposed assets cannot have their custodian reassigned",
+        )
+    if asset.status == AssetStatus.in_transit:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Assets currently in transit cannot be reassigned directly; complete the transfer first",
+        )
+
+    before_state = {
+        "custodian": asset.custodian,
+        "custodian_id": asset.custodian_id,
+        "custodian_designation": asset.custodian_designation,
+        "custodian_department": asset.custodian_department,
+        "location": asset.location,
+    }
+
+    resolved_custodian, resolved_id, resolved_desig, resolved_dept = _resolve_custodian_details(
+        db,
+        custodian=custodian_input,
+        custodian_id=body.custodian_id,
+        custodian_designation=body.custodian_designation,
+        custodian_department=body.custodian_department,
+    )
+    new_location = body.location.strip() if body.location and body.location.strip() else asset.location
+
+    asset.custodian = resolved_custodian
+    asset.custodian_id = resolved_id
+    asset.custodian_designation = resolved_desig
+    asset.custodian_department = resolved_dept
+    asset.location = new_location
+    asset.allocation_date = datetime.now(timezone.utc)
+    asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(asset))
+
+    after_state = {
+        "custodian": asset.custodian,
+        "custodian_id": asset.custodian_id,
+        "custodian_designation": asset.custodian_designation,
+        "custodian_department": asset.custodian_department,
+        "location": asset.location,
+    }
+    reason_text = body.reason.strip() if body.reason and body.reason.strip() else None
+
+    audit = AuditLog(
+        action="Custodian reassigned",
+        asset_id=asset.id,
+        asset_identifier=asset.asset_id,
+        actor_user_id=admin.id,
+        before_state=before_state,
+        after_state=after_state,
+        metadata_json={
+            "reason": reason_text,
+            "reassigned_by": admin.full_name,
+        },
+    )
+    db.add(audit)
     db.commit()
     db.refresh(asset)
     movements, audits, maintenance = _asset_history(db, asset)
@@ -955,7 +1093,7 @@ def initiate_transfer(
         "location": asset.location,
         "custodian": asset.custodian,
     }
-    resolved_to_custodian, resolved_to_id, resolved_to_desig = _resolve_custodian_details(
+    resolved_to_custodian, resolved_to_id, resolved_to_desig, resolved_to_dept = _resolve_custodian_details(
         db,
         custodian=new_custodian,
         custodian_id=body.to_custodian_id,
@@ -988,6 +1126,7 @@ def initiate_transfer(
             "new_custodian": resolved_to_custodian,
             "to_custodian_id": resolved_to_id,
             "to_custodian_designation": resolved_to_desig,
+            "to_custodian_department": resolved_to_dept,
             "qr_validated": True,
             "qr_code": qr_str,
         },

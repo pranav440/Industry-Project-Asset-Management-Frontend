@@ -145,7 +145,7 @@ def ensure_gate_pass_checklist_schema() -> None:
 
 
 def ensure_asset_custodian_qr_schema() -> None:
-    """Idempotently add users.designation, assets.custodian_id, and assets.custodian_designation on MySQL."""
+    """Idempotently add users.designation and asset custodian QR columns on MySQL."""
     if engine.dialect.name != "mysql":
         return
     schema_name = engine.url.database
@@ -166,6 +166,8 @@ def ensure_asset_custodian_qr_schema() -> None:
             connection.execute(text("ALTER TABLE assets ADD COLUMN custodian_id VARCHAR(64) NULL"))
         if not _col_exists("assets", "custodian_designation"):
             connection.execute(text("ALTER TABLE assets ADD COLUMN custodian_designation VARCHAR(120) NULL"))
+        if not _col_exists("assets", "custodian_department"):
+            connection.execute(text("ALTER TABLE assets ADD COLUMN custodian_department VARCHAR(120) NULL"))
 
 
 

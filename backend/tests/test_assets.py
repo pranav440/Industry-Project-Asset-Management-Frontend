@@ -1170,3 +1170,123 @@ def test_enriched_asset_qr_payload_and_scan_lookup():
     assert trf_res.json()["asset"]["status"] == "In Transit"
 
 
+def test_asset_custodian_department_qr_and_reassign_custodian_workflow():
+    from sqlalchemy import select
+    from app.deps import get_current_user
+    from app.models import AuditLog
+
+    client, session_factory, admin, employee = make_client()
+
+    # Seed an employee user with designation and department
+    with session_factory() as db:
+        db.add(
+            User(
+                email="priya.hr@assetmx.local",
+                full_name="Priya Nair",
+                employee_id="EMP501",
+                password_hash="x",
+                role=UserRole.employee,
+                designation="Senior HR Manager",
+                department="Human Resources",
+            )
+        )
+        db.commit()
+
+    # 1. Create asset with explicit custodian_department
+    create_res = client.post(
+        "/api/assets",
+        json={
+            **asset_payload("ThinkPad X1 Carbon", "HQ Floor 2"),
+            "custodian": "Aarav Shah",
+            "custodian_id": "EMP301",
+            "custodian_designation": "Lead Architect",
+            "custodian_department": "Platform Engineering",
+        },
+    )
+    assert create_res.status_code == 201
+    created = create_res.json()
+    asset_id = created["asset_id"]
+    initial_qr_img = created["qr_code_data_url"]
+    initial_payload = created["qr_payload_text"]
+    assert created["custodian_department"] == "Platform Engineering"
+    assert "Assigned Department: Platform Engineering" in initial_payload
+
+    scan_initial = client.post("/api/assets/scan-qr", json={"qr_code": initial_payload})
+    assert scan_initial.status_code == 200
+    assert scan_initial.json()["department"] == "Platform Engineering"
+    assert scan_initial.json()["stale_label"] is False
+
+    # 2. Custodian directory lists active users for Admin, blocks Employee
+    dir_admin = client.get("/api/assets/custodian-directory")
+    assert dir_admin.status_code == 200
+    assert any(u["employee_id"] == "EMP501" and u["department"] == "Human Resources" for u in dir_admin.json())
+
+    client.app.dependency_overrides[get_current_user] = lambda: employee
+    assert client.get("/api/assets/custodian-directory").status_code == 403
+
+    # 3. Non-admin cannot reassign custodian
+    forbidden_reassign = client.post(
+        f"/api/assets/{asset_id}/reassign-custodian",
+        json={"custodian": "Priya Nair"},
+    )
+    assert forbidden_reassign.status_code == 403
+    client.app.dependency_overrides[get_current_user] = lambda: admin
+
+    # 4. Admin reassigns custodian via EMP501 -> auto-resolves User designation & department, updates QR & audit log
+    reassign_res = client.post(
+        f"/api/assets/{asset_id}/reassign-custodian",
+        json={
+            "custodian": "Priya Nair",
+            "custodian_id": "EMP501",
+            "location": "HR Wing Room 12",
+            "reason": "Annual hardware reallocation",
+        },
+    )
+    assert reassign_res.status_code == 200
+    reassigned = reassign_res.json()
+    assert reassigned["custodian"] == "Priya Nair"
+    assert reassigned["custodian_id"] == "EMP501"
+    assert reassigned["custodian_designation"] == "Senior HR Manager"
+    assert reassigned["custodian_department"] == "Human Resources"
+    assert reassigned["location"] == "HR Wing Room 12"
+    assert reassigned["qr_code_data_url"] != initial_qr_img
+    assert "Assigned Person: Priya Nair — Senior HR Manager" in reassigned["qr_payload_text"]
+    assert "Assigned Department: Human Resources" in reassigned["qr_payload_text"]
+    assert "Assigned Location: HR Wing Room 12" in reassigned["qr_payload_text"]
+
+    # Audit log written
+    assert any(a["action"] == "Custodian reassigned" for a in reassigned["audit_history"])
+    with session_factory() as db:
+        audit = db.scalar(
+            select(AuditLog)
+            .where(AuditLog.asset_identifier == asset_id, AuditLog.action == "Custodian reassigned")
+            .order_by(AuditLog.id.desc())
+        )
+        assert audit is not None
+        assert audit.before_state["custodian_department"] == "Platform Engineering"
+        assert audit.after_state["custodian_department"] == "Human Resources"
+        assert audit.metadata_json["reason"] == "Annual hardware reallocation"
+
+    # Scanning old printed QR payload detects stale label and returns live updated department
+    stale_scan = client.post("/api/assets/scan-qr", json={"qr_code": initial_payload})
+    assert stale_scan.status_code == 200
+    assert stale_scan.json()["stale_label"] is True
+    assert stale_scan.json()["department"] == "Human Resources"
+
+    # Scanning updated QR payload clears stale flag
+    fresh_scan = client.post("/api/assets/scan-qr", json={"qr_code": reassigned["qr_payload_text"]})
+    assert fresh_scan.status_code == 200
+    assert fresh_scan.json()["stale_label"] is False
+    assert fresh_scan.json()["department"] == "Human Resources"
+
+    # 5. Disposed asset cannot be reassigned
+    disposed_res = client.put(f"/api/assets/{asset_id}", json={"status": "Disposed"})
+    assert disposed_res.status_code == 200
+    conflict_res = client.post(
+        f"/api/assets/{asset_id}/reassign-custodian",
+        json={"custodian": "Another User"},
+    )
+    assert conflict_res.status_code == 409
+
+
+

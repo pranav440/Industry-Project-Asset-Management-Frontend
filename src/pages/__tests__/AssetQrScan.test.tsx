@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AssetQrScanCard } from '../../components/AssetQrScanCard';
 import { AssetQrScanModal } from '../../components/AssetQrScanModal';
 import { AddNewAssetPage } from '../AddNewAsset';
+import { AssetDetailsPage } from '../AssetDetails';
 import { AssetsPage } from '../Assets';
 import * as assetApi from '../../api/assetApi';
 
@@ -32,6 +33,10 @@ vi.mock('../../api/assetApi', async () => {
     scanAssetQr: vi.fn(),
     registerNewAsset: vi.fn(),
     listAssets: vi.fn(),
+    getAsset: vi.fn(),
+    getAssetValuations: vi.fn(),
+    listCustodianDirectory: vi.fn(),
+    reassignCustodian: vi.fn(),
   };
 });
 
@@ -82,6 +87,7 @@ describe('Asset QR Identity Display & Scan Flow (SRS QR-03)', () => {
     expect(screen.getByText('EMP001')).toBeDefined();
     expect(screen.getByText('Dell Latitude 5540')).toBeDefined();
     expect(screen.getByText('Priya Nair (HR Manager)')).toBeDefined();
+    expect(screen.getByText('HR')).toBeDefined();
     expect(screen.getByText('HR Room')).toBeDefined();
     expect(screen.getByRole('alert')).toBeDefined();
     expect(screen.getByText(/stale printed qr label detected/i)).toBeDefined();
@@ -192,6 +198,9 @@ describe('Asset QR Identity Display & Scan Flow (SRS QR-03)', () => {
     fireEvent.change(screen.getByLabelText(/assigned person designation/i), {
       target: { value: 'HR Manager' },
     });
+    fireEvent.change(screen.getByLabelText(/assigned person department/i), {
+      target: { value: 'Human Resources' },
+    });
     fireEvent.change(screen.getByLabelText(/purchase date/i), {
       target: { value: '2026-04-01' },
     });
@@ -213,6 +222,7 @@ describe('Asset QR Identity Display & Scan Flow (SRS QR-03)', () => {
         expect.objectContaining({
           custodianId: 'EMP001',
           custodianDesignation: 'HR Manager',
+          custodianDepartment: 'Human Resources',
         })
       );
     });
@@ -220,6 +230,129 @@ describe('Asset QR Identity Display & Scan Flow (SRS QR-03)', () => {
     expect(screen.getByText(/download qr label/i)).toBeDefined();
     expect(screen.getAllByText(/AST-NEW-2026/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/EMP001/).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('displays Assigned Department in Asset QR Tag and reassigns custodian on AssetDetailsPage', async () => {
+    const baseAsset: assetApi.AssetRecord = {
+      asset_id: 'AST-REASSIGN-01',
+      name: 'Workstation Z4',
+      status: 'Active',
+      category: 'Hardware',
+      specification: '64GB ECC',
+      serial_number: 'SN-Z4-100',
+      location: 'Lab A',
+      custodian: 'Dev Old',
+      custodian_id: 'EMP100',
+      custodian_designation: 'Systems Engineer',
+      custodian_department: 'IT Infrastructure',
+      purchase_date: '2026-01-10',
+      vendor_name: 'HP India',
+      total_cost: '150000',
+      warranty_period: '36 Months',
+      invoice_reference: null,
+      depreciation: null,
+      allocation_date: '2026-01-10',
+      documents: null,
+      qr_code_value: 'assetmx:AST-REASSIGN-01:abc',
+      qr_code_data_url: 'data:image/png;base64,OLD',
+      qr_payload_text: 'Asset ID: AST-REASSIGN-01',
+      movement_history: [],
+      maintenance_history: [],
+      audit_history: [],
+    };
+    const updatedAsset: assetApi.AssetRecord = {
+      ...baseAsset,
+      custodian: 'Priya Nair',
+      custodian_id: 'EMP501',
+      custodian_designation: 'HR Director',
+      custodian_department: 'Human Resources',
+      location: 'HR Executive Suite',
+      qr_code_data_url: 'data:image/png;base64,NEW',
+      audit_history: [
+        {
+          id: 9,
+          action: 'Custodian reassigned',
+          asset_identifier: 'AST-REASSIGN-01',
+          actor_user_id: 1,
+          occurred_at: '2026-12-06T12:00:00Z',
+          before_state: null,
+          after_state: null,
+          movement_id: null,
+          metadata: { reason: 'Team handoff' },
+        },
+      ],
+    };
+
+    vi.mocked(assetApi.getAsset).mockResolvedValueOnce(baseAsset);
+    vi.mocked(assetApi.getAssetValuations).mockResolvedValueOnce({
+      summary: {
+        asset_id: 'AST-REASSIGN-01',
+        assetId: 'AST-REASSIGN-01',
+        original_acquisition_cost: '₹1,50,000',
+        originalAcquisitionCost: '₹1,50,000',
+        current_recorded_value: '₹1,50,000',
+        currentRecordedValue: '₹1,50,000',
+        last_valuation_update: null,
+        lastValuationUpdate: null,
+        configured_depreciation_formula: null,
+        configuredDepreciationFormula: null,
+      },
+      items: [],
+      valuations: [],
+      history: [],
+      total: 0,
+    });
+    vi.mocked(assetApi.listCustodianDirectory).mockResolvedValueOnce([
+      {
+        id: 2,
+        full_name: 'Priya Nair',
+        employee_id: 'EMP501',
+        designation: 'HR Director',
+        department: 'Human Resources',
+        role: 'employee',
+      },
+    ]);
+    vi.mocked(assetApi.reassignCustodian).mockResolvedValueOnce(updatedAsset);
+
+    render(<AssetDetailsPage assetId="AST-REASSIGN-01" onNavigate={vi.fn()} onSignOut={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/IT Infrastructure/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /reassign custodian/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeDefined();
+    });
+
+    fireEvent.change(screen.getByLabelText(/select employee/i), {
+      target: { value: '2' },
+    });
+    fireEvent.change(screen.getByLabelText(/assigned location/i), {
+      target: { value: 'HR Executive Suite' },
+    });
+    fireEvent.change(screen.getByLabelText(/reassignment reason/i), {
+      target: { value: 'Team handoff' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /confirm reassignment/i }));
+
+    await waitFor(() => {
+      expect(vi.mocked(assetApi.reassignCustodian)).toHaveBeenCalledWith('AST-REASSIGN-01', {
+        custodian: 'Priya Nair',
+        custodian_id: 'EMP501',
+        custodian_designation: 'HR Director',
+        custodian_department: 'Human Resources',
+        location: 'HR Executive Suite',
+        reason: 'Team handoff',
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Human Resources').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByText('Custodian reassigned')).toBeDefined();
+    });
   });
 });
 

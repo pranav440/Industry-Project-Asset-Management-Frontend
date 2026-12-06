@@ -4,10 +4,13 @@ import { AssetStatusBadge } from '../components/AssetStatusBadge';
 import {
   getAsset,
   updateAsset,
+  reassignCustodian,
+  listCustodianDirectory,
   getAssetValuations,
   recordAssetValuation,
   type AssetApiError,
   type AssetMovementRecord,
+  type CustodianDirectoryEntry,
   type MaintenanceHistoryApiRecord,
   type AuditLogApiRecord,
   type AssetValuationApiRecord,
@@ -46,6 +49,7 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
     custodian: '',
     custodianId: '',
     custodianDesignation: '',
+    custodianDepartment: '',
     purchaseDate: '',
     vendorName: '',
     totalCost: '',
@@ -53,6 +57,21 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
     serialNumber: '',
   });
   const [saving, setSaving] = useState(false);
+
+  // Reassign Custodian Modal State
+  const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
+  const [custodianDirectory, setCustodianDirectory] = useState<CustodianDirectoryEntry[]>([]);
+  const [selectedDirectoryUserId, setSelectedDirectoryUserId] = useState('');
+  const [reassignForm, setReassignForm] = useState({
+    custodian: '',
+    custodianId: '',
+    custodianDesignation: '',
+    custodianDepartment: '',
+    location: '',
+    reason: '',
+  });
+  const [reassignError, setReassignError] = useState<string | null>(null);
+  const [isReassigning, setIsReassigning] = useState(false);
 
   const formatDisplayDate = (val: string | null | undefined): string => {
     if (!val) return 'Not available';
@@ -71,6 +90,9 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
     }
     if (act.includes('maintenance') || act.includes('service')) {
       return { icon: 'build', iconColor: '#d97706' };
+    }
+    if (act.includes('custodian') || act.includes('reassign')) {
+      return { icon: 'person_pin', iconColor: '#0891b2' };
     }
     if (act.includes('dispos')) {
       return { icon: 'delete_outline', iconColor: '#dc2626' };
@@ -234,6 +256,7 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
       assignedCustodianName: record.custodian,
       custodianId: record.custodian_id ?? null,
       custodianDesignation: record.custodian_designation ?? null,
+      custodianDepartment: record.custodian_department ?? null,
       assignedLocation: record.location,
       assignedSubLocation: 'Floor Unit',
       warrantyStatus: record.warranty_period || 'Not recorded',
@@ -271,7 +294,7 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
       },
       custody: {
         assignedCustodian: record.custodian,
-        department: record.custodian,
+        department: record.custodian_department || 'Unassigned',
         assignedLocation: record.location,
         allocationDate: formatDisplayDate(record.allocation_date || record.purchase_date),
         designatedUser: record.custodian,
@@ -336,6 +359,7 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
         custodian: mapped.assignedCustodianDepartment,
         custodianId: mapped.custodianId || '',
         custodianDesignation: mapped.custodianDesignation || '',
+        custodianDepartment: mapped.custodianDepartment || '',
         purchaseDate: record.purchase_date,
         vendorName: mapped.acquisition.vendorName,
         totalCost: record.total_cost,
@@ -508,6 +532,89 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
     }
   };
 
+  const handleOpenReassignModal = async () => {
+    if (!asset) return;
+    if (asset.status === 'Disposed') {
+      showToast('Disposed assets cannot have their custodian reassigned.');
+      return;
+    }
+    if (asset.status === 'In Transit') {
+      showToast('Assets currently in transit cannot be reassigned directly; complete the transfer first.');
+      return;
+    }
+    setSelectedDirectoryUserId('');
+    setReassignForm({
+      custodian: '',
+      custodianId: '',
+      custodianDesignation: '',
+      custodianDepartment: '',
+      location: asset.assignedLocation || '',
+      reason: '',
+    });
+    setReassignError(null);
+    setIsReassignModalOpen(true);
+
+    if (custodianDirectory.length === 0) {
+      try {
+        const users = await listCustodianDirectory();
+        setCustodianDirectory(users);
+      } catch {
+        // Non-blocking: admin can still enter custodian fields manually
+      }
+    }
+  };
+
+  const handleSelectDirectoryEmployee = (userIdStr: string) => {
+    setSelectedDirectoryUserId(userIdStr);
+    const match = custodianDirectory.find((u) => String(u.id) === userIdStr);
+    if (!match) return;
+    setReassignForm((prev) => ({
+      ...prev,
+      custodian: match.full_name,
+      custodianId: match.employee_id || '',
+      custodianDesignation: match.designation || '',
+      custodianDepartment: match.department || '',
+    }));
+  };
+
+  const handleReassignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!asset) return;
+    if (!reassignForm.custodian.trim()) {
+      setReassignError('New custodian name is required.');
+      return;
+    }
+
+    setIsReassigning(true);
+    setReassignError(null);
+    try {
+      const updatedRecord = await reassignCustodian(asset.id, {
+        custodian: reassignForm.custodian.trim(),
+        custodian_id: reassignForm.custodianId.trim() || null,
+        custodian_designation: reassignForm.custodianDesignation.trim() || null,
+        custodian_department: reassignForm.custodianDepartment.trim() || null,
+        location: reassignForm.location.trim() || null,
+        reason: reassignForm.reason.trim() || null,
+      });
+      const mapped = mapAssetRecord(updatedRecord);
+      setAsset(mapped);
+      setFormState((prev) => ({
+        ...prev,
+        location: mapped.assignedLocation,
+        custodian: mapped.assignedCustodianDepartment,
+        custodianId: mapped.custodianId || '',
+        custodianDesignation: mapped.custodianDesignation || '',
+        custodianDepartment: mapped.custodianDepartment || '',
+      }));
+      setIsReassignModalOpen(false);
+      showToast(`Custodian reassigned to ${mapped.assignedCustodianName} and QR tag regenerated.`);
+    } catch (err: unknown) {
+      setReassignError(err instanceof Error ? err.message : 'Failed to reassign custodian.');
+    } finally {
+      setIsReassigning(false);
+    }
+  };
+
   const handleEditSave = async () => {
     if (!asset) return;
     if (!formState.name.trim()) {
@@ -541,6 +648,9 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
           : {}),
         ...(formState.custodianDesignation.trim() || asset.custodianDesignation
           ? { custodianDesignation: formState.custodianDesignation.trim() }
+          : {}),
+        ...(formState.custodianDepartment.trim() || asset.custodianDepartment
+          ? { custodianDepartment: formState.custodianDepartment.trim() }
           : {}),
         purchaseDate: formState.purchaseDate,
         vendorName: formState.vendorName.trim(),
@@ -778,7 +888,7 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
             <button
               type="button"
               className="amx-action-btn-secondary"
-              onClick={() => showToast(`Reassign Custodian for ${asset.id} — Future module workflow.`)}
+              onClick={handleOpenReassignModal}
               aria-label="Reassign Custodian"
             >
               <span className="material-symbols-outlined" style={{ fontSize: '16px' }} aria-hidden="true">
@@ -877,6 +987,15 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
                     placeholder="e.g., HR Manager"
                     value={formState.custodianDesignation}
                     onChange={(e) => setFormState((current) => ({ ...current, custodianDesignation: e.target.value }))}
+                  />
+                </div>
+                <div className="amx-field-group">
+                  <label className="amx-field-label" htmlFor="edit-asset-custodian-department">Assigned Person Department</label>
+                  <input
+                    id="edit-asset-custodian-department"
+                    placeholder="e.g., IT & Engineering"
+                    value={formState.custodianDepartment}
+                    onChange={(e) => setFormState((current) => ({ ...current, custodianDepartment: e.target.value }))}
                   />
                 </div>
                 <div className="amx-field-group">
@@ -982,8 +1101,13 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
                 <span className="amx-spec-label">Assigned Custodian</span>
                 <span className="amx-spec-val">{asset.assignedCustodianDepartment}</span>
                 <span className="amx-spec-sub">
-                  {asset.custodianId ? `${asset.custodianId} • ` : ''}
-                  {asset.custodianDesignation || asset.assignedCustodianName}
+                  {[
+                    asset.custodianId,
+                    asset.custodianDesignation,
+                    asset.custodianDepartment,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ') || asset.assignedCustodianName}
                 </span>
               </div>
               <div className="amx-spec-box">
@@ -1061,6 +1185,9 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
                 {asset.custodianDesignation
                   ? `${asset.assignedCustodianName || 'Unassigned'} — ${asset.custodianDesignation}`
                   : asset.assignedCustodianName || 'Unassigned'}
+              </div>
+              <div>
+                <strong>Assigned Department:</strong> {asset.custodianDepartment || 'Unassigned'}
               </div>
               <div>
                 <strong>Assigned Location:</strong> {asset.assignedLocation}
@@ -1568,6 +1695,197 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Reassign Custodian Modal */}
+      {isReassignModalOpen && (
+        <div className="amx-valuation-modal-backdrop" onClick={() => setIsReassignModalOpen(false)}>
+          <div
+            className="amx-valuation-modal"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="reassign-modal-title"
+          >
+            <div className="amx-modal-header">
+              <div>
+                <span className="amx-modal-step-badge">Custody Accountability &amp; QR Sync</span>
+                <h3 id="reassign-modal-title" className="amx-modal-title">
+                  Reassign Custodian — {asset.id}
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="amx-modal-close-btn"
+                onClick={() => setIsReassignModalOpen(false)}
+                aria-label="Close reassign modal"
+                id="btn-close-reassign-modal"
+              >
+                <span className="material-symbols-outlined" aria-hidden="true">close</span>
+              </button>
+            </div>
+
+            <form onSubmit={handleReassignSubmit} noValidate className="amx-modal-body">
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                <div className="amx-review-val-box" style={{ padding: '10px 12px' }}>
+                  <div className="amx-review-val-grid">
+                    <div className="amx-field-group">
+                      <span className="amx-field-label">Current Custodian</span>
+                      <span className="amx-field-value">
+                        {asset.assignedCustodianName}
+                        {asset.custodianId ? ` (${asset.custodianId})` : ''}
+                      </span>
+                    </div>
+                    <div className="amx-field-group">
+                      <span className="amx-field-label">Current Designation &amp; Dept</span>
+                      <span className="amx-field-value">
+                        {[asset.custodianDesignation, asset.custodianDepartment].filter(Boolean).join(' • ') || 'Not specified'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {custodianDirectory.length > 0 && (
+                  <div className="amx-form-group-val">
+                    <label className="amx-form-label-val" htmlFor="reassign-directory-select">
+                      <span>Select Employee (Quick Fill)</span>
+                      <span style={{ fontSize: '11px', color: 'var(--amx-dash-text-muted)' }}>Optional</span>
+                    </label>
+                    <select
+                      id="reassign-directory-select"
+                      className="amx-input-val"
+                      value={selectedDirectoryUserId}
+                      onChange={(e) => handleSelectDirectoryEmployee(e.target.value)}
+                    >
+                      <option value="">-- Enter manually or choose user --</option>
+                      {custodianDirectory.map((u) => (
+                        <option key={u.id} value={String(u.id)}>
+                          {u.full_name} ({u.employee_id})
+                          {u.designation ? ` — ${u.designation}` : ''}
+                          {u.department ? ` [${u.department}]` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className="amx-form-group-val">
+                  <label className="amx-form-label-val" htmlFor="reassign-custodian-name">
+                    <span>New Custodian Name <span style={{ color: 'var(--amx-dash-error)' }}>*</span></span>
+                  </label>
+                  <input
+                    id="reassign-custodian-name"
+                    type="text"
+                    className={`amx-input-val ${reassignError ? 'has-error' : ''}`}
+                    placeholder="e.g., Priya Nair"
+                    value={reassignForm.custodian}
+                    onChange={(e) => setReassignForm({ ...reassignForm, custodian: e.target.value })}
+                  />
+                </div>
+
+                <div className="amx-2col-fields-grid" style={{ gap: '12px' }}>
+                  <div className="amx-form-group-val">
+                    <label className="amx-form-label-val" htmlFor="reassign-custodian-id">
+                      <span>Assigned Person ID</span>
+                    </label>
+                    <input
+                      id="reassign-custodian-id"
+                      type="text"
+                      className="amx-input-val"
+                      placeholder="e.g., EMP001"
+                      value={reassignForm.custodianId}
+                      onChange={(e) => setReassignForm({ ...reassignForm, custodianId: e.target.value })}
+                    />
+                  </div>
+                  <div className="amx-form-group-val">
+                    <label className="amx-form-label-val" htmlFor="reassign-custodian-designation">
+                      <span>Assigned Designation</span>
+                    </label>
+                    <input
+                      id="reassign-custodian-designation"
+                      type="text"
+                      className="amx-input-val"
+                      placeholder="e.g., Operations Lead"
+                      value={reassignForm.custodianDesignation}
+                      onChange={(e) => setReassignForm({ ...reassignForm, custodianDesignation: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="amx-2col-fields-grid" style={{ gap: '12px' }}>
+                  <div className="amx-form-group-val">
+                    <label className="amx-form-label-val" htmlFor="reassign-custodian-department">
+                      <span>Assigned Department</span>
+                    </label>
+                    <input
+                      id="reassign-custodian-department"
+                      type="text"
+                      className="amx-input-val"
+                      placeholder="e.g., Facilities & Security"
+                      value={reassignForm.custodianDepartment}
+                      onChange={(e) => setReassignForm({ ...reassignForm, custodianDepartment: e.target.value })}
+                    />
+                  </div>
+                  <div className="amx-form-group-val">
+                    <label className="amx-form-label-val" htmlFor="reassign-custodian-location">
+                      <span>Assigned Location</span>
+                    </label>
+                    <input
+                      id="reassign-custodian-location"
+                      type="text"
+                      className="amx-input-val"
+                      placeholder="Keep current or update location"
+                      value={reassignForm.location}
+                      onChange={(e) => setReassignForm({ ...reassignForm, location: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div className="amx-form-group-val">
+                  <label className="amx-form-label-val" htmlFor="reassign-custodian-reason">
+                    <span>Reassignment Reason / Audit Note</span>
+                  </label>
+                  <textarea
+                    id="reassign-custodian-reason"
+                    className="amx-textarea-val"
+                    rows={2}
+                    placeholder="e.g., Role transition or departmental handoff..."
+                    value={reassignForm.reason}
+                    onChange={(e) => setReassignForm({ ...reassignForm, reason: e.target.value })}
+                  />
+                </div>
+
+                {reassignError && (
+                  <div className="amx-field-error-val" role="alert">
+                    {reassignError}
+                  </div>
+                )}
+              </div>
+
+              <div className="amx-modal-footer">
+                <button
+                  type="button"
+                  className="amx-action-btn secondary"
+                  onClick={() => setIsReassignModalOpen(false)}
+                  id="btn-cancel-reassign"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="amx-action-btn primary"
+                  disabled={isReassigning}
+                  id="btn-confirm-reassign"
+                >
+                  <span className="material-symbols-outlined" style={{ fontSize: '16px' }} aria-hidden="true">
+                    {isReassigning ? 'progress_activity' : 'person_check'}
+                  </span>
+                  <span>{isReassigning ? 'Reassigning...' : 'Confirm Reassignment'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* Record Valuation Update Modal */}
       {isValModalOpen && (

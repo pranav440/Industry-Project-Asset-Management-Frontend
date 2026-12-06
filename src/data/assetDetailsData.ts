@@ -74,6 +74,7 @@ export interface AssetDetailsData {
   assignedCustodianName: string;
   custodianId?: string | null;
   custodianDesignation?: string | null;
+  custodianDepartment?: string | null;
   assignedLocation: string;
   assignedSubLocation: string;
   warrantyStatus: string;

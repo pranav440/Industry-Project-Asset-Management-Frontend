@@ -293,6 +293,7 @@ class Asset(Base):
     custodian: Mapped[str] = mapped_column(String(255))
     custodian_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     custodian_designation: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
+    custodian_department: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
     purchase_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     vendor_name: Mapped[str] = mapped_column(String(255))
     total_cost: Mapped[str] = mapped_column(String(64))

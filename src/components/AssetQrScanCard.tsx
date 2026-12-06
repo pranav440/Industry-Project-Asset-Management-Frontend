@@ -77,6 +77,10 @@ export const AssetQrScanCard: React.FC<AssetQrScanCardProps> = ({
           <span className="amx-qr-identity-value">{personDisplay}</span>
         </div>
         <div className="amx-qr-identity-field">
+          <span className="amx-qr-identity-label">Assigned Department</span>
+          <span className="amx-qr-identity-value">{data.department || 'Unassigned'}</span>
+        </div>
+        <div className="amx-qr-identity-field">
           <span className="amx-qr-identity-label">Assigned Location</span>
           <span className="amx-qr-identity-value">{data.assigned_location}</span>
         </div>

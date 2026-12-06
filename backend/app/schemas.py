@@ -124,6 +124,7 @@ class AssetCreate(BaseModel):
     custodian: str = Field(min_length=1, max_length=255)
     custodian_id: str | None = Field(default=None, max_length=64)
     custodian_designation: str | None = Field(default=None, max_length=120)
+    custodian_department: str | None = Field(default=None, max_length=120)
     purchase_date: date
     vendor_name: str = Field(min_length=1, max_length=255)
     total_cost: str = Field(min_length=1, max_length=64)
@@ -144,6 +145,7 @@ class AssetUpdate(BaseModel):
     custodian: str | None = Field(default=None, min_length=1, max_length=255)
     custodian_id: str | None = Field(default=None, max_length=64)
     custodian_designation: str | None = Field(default=None, max_length=120)
+    custodian_department: str | None = Field(default=None, max_length=120)
     purchase_date: date | None = None
     vendor_name: str | None = Field(default=None, min_length=1, max_length=255)
     total_cost: str | None = Field(default=None, min_length=1, max_length=64)
@@ -170,6 +172,8 @@ class AssetOut(BaseModel):
     custodianId: str | None = None
     custodian_designation: str | None = None
     custodianDesignation: str | None = None
+    custodian_department: str | None = None
+    custodianDepartment: str | None = None
     purchase_date: date
     vendor_name: str
     total_cost: str
@@ -200,6 +204,24 @@ class AssetListResponse(BaseModel):
     page_size: int
     total: int
     total_pages: int
+
+
+class CustodianDirectoryEntry(BaseModel):
+    id: int
+    full_name: str
+    employee_id: str
+    designation: str | None = None
+    department: str | None = None
+    role: str
+
+
+class AssetReassignCustodianRequest(BaseModel):
+    custodian: str = Field(min_length=1, max_length=255)
+    custodian_id: str | None = Field(default=None, max_length=64)
+    custodian_designation: str | None = Field(default=None, max_length=120)
+    custodian_department: str | None = Field(default=None, max_length=120)
+    location: str | None = Field(default=None, max_length=255)
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class AssetTransferRequest(BaseModel):

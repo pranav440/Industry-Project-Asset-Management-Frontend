@@ -8,6 +8,7 @@ export interface NewAssetPayload {
   custodian: string;
   custodianId?: string;
   custodianDesignation?: string;
+  custodianDepartment?: string;
   purchaseDate: string;
   vendorName: string;
   totalCost: string;
@@ -55,6 +56,7 @@ export interface AssetRecord {
   custodian: string;
   custodian_id?: string | null;
   custodian_designation?: string | null;
+  custodian_department?: string | null;
   purchase_date: string;
   vendor_name: string;
   total_cost: string;
@@ -457,6 +459,9 @@ export function registerNewAsset(payload: NewAssetPayload): Promise<AssetRecord>
       ...(payload.custodianDesignation !== undefined
         ? { custodian_designation: payload.custodianDesignation }
         : {}),
+      ...(payload.custodianDepartment !== undefined
+        ? { custodian_department: payload.custodianDepartment }
+        : {}),
       purchase_date: payload.purchaseDate,
       vendor_name: payload.vendorName,
       total_cost: payload.totalCost,
@@ -464,6 +469,38 @@ export function registerNewAsset(payload: NewAssetPayload): Promise<AssetRecord>
       invoice_reference: payload.invoiceReference,
       documents: payload.documents,
     }),
+  });
+}
+
+export interface CustodianDirectoryEntry {
+  id: number;
+  full_name: string;
+  employee_id: string;
+  designation: string | null;
+  department: string | null;
+  role: string;
+}
+
+export interface ReassignCustodianPayload {
+  custodian: string;
+  custodian_id?: string | null;
+  custodian_designation?: string | null;
+  custodian_department?: string | null;
+  location?: string | null;
+  reason?: string | null;
+}
+
+export function listCustodianDirectory(): Promise<CustodianDirectoryEntry[]> {
+  return request<CustodianDirectoryEntry[]>('/api/assets/custodian-directory');
+}
+
+export function reassignCustodian(
+  assetId: string,
+  payload: ReassignCustodianPayload,
+): Promise<AssetRecord> {
+  return request<AssetRecord>(`/api/assets/${encodeURIComponent(assetId)}/reassign-custodian`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }
 
@@ -498,6 +535,9 @@ export function updateAsset(
   if (payload.custodianId !== undefined) normalizedPayload.custodian_id = payload.custodianId;
   if (payload.custodianDesignation !== undefined) {
     normalizedPayload.custodian_designation = payload.custodianDesignation;
+  }
+  if (payload.custodianDepartment !== undefined) {
+    normalizedPayload.custodian_department = payload.custodianDepartment;
   }
   if (payload.purchaseDate !== undefined) normalizedPayload.purchase_date = payload.purchaseDate;
   if (payload.vendorName !== undefined) normalizedPayload.vendor_name = payload.vendorName;
