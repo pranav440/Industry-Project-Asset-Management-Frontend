@@ -31,6 +31,7 @@ class UserOut(BaseModel):
     email: str
     employee_id: str
     role: Role
+    designation: str | None = None
     department: str | None = None
     department_id: int | None = None
     is_active: bool = True
@@ -41,6 +42,7 @@ class UserOut(BaseModel):
 class UserProfileUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     department: str | None = Field(default=None, max_length=120)
+    designation: str | None = Field(default=None, max_length=120)
 
 
 class DepartmentCreate(BaseModel):
@@ -120,6 +122,8 @@ class AssetCreate(BaseModel):
     serial_number: str | None = Field(default=None, max_length=120)
     location: str = Field(min_length=1, max_length=255)
     custodian: str = Field(min_length=1, max_length=255)
+    custodian_id: str | None = Field(default=None, max_length=64)
+    custodian_designation: str | None = Field(default=None, max_length=120)
     purchase_date: date
     vendor_name: str = Field(min_length=1, max_length=255)
     total_cost: str = Field(min_length=1, max_length=64)
@@ -138,6 +142,8 @@ class AssetUpdate(BaseModel):
     serial_number: str | None = Field(default=None, max_length=120)
     location: str | None = Field(default=None, min_length=1, max_length=255)
     custodian: str | None = Field(default=None, min_length=1, max_length=255)
+    custodian_id: str | None = Field(default=None, max_length=64)
+    custodian_designation: str | None = Field(default=None, max_length=120)
     purchase_date: date | None = None
     vendor_name: str | None = Field(default=None, min_length=1, max_length=255)
     total_cost: str | None = Field(default=None, min_length=1, max_length=64)
@@ -160,6 +166,10 @@ class AssetOut(BaseModel):
     location: str
     custodian: str
     custodianName: str | None = None
+    custodian_id: str | None = None
+    custodianId: str | None = None
+    custodian_designation: str | None = None
+    custodianDesignation: str | None = None
     purchase_date: date
     vendor_name: str
     total_cost: str
@@ -173,6 +183,7 @@ class AssetOut(BaseModel):
     documents: dict[str, Any] | None
     qr_code_value: str
     qr_code_data_url: str
+    qr_payload_text: str | None = None
     icon: str | None = None
     category_key: str | None = None
     categoryKey: str | None = None
@@ -194,8 +205,10 @@ class AssetListResponse(BaseModel):
 class AssetTransferRequest(BaseModel):
     destination_location: str = Field(min_length=1, max_length=255)
     new_custodian: str = Field(min_length=1, max_length=255)
+    to_custodian_id: str | None = Field(default=None, max_length=64)
+    to_custodian_designation: str | None = Field(default=None, max_length=120)
     transfer_reason: str | None = Field(default=None, max_length=500)
-    qr_code: str = Field(min_length=1, max_length=500)
+    qr_code: str = Field(min_length=1, max_length=2000)
 
     @field_validator("qr_code")
     @classmethod
@@ -204,6 +217,35 @@ class AssetTransferRequest(BaseModel):
         if not s:
             raise ValueError("QR code cannot be empty")
         return s
+
+
+class AssetQrScanRequest(BaseModel):
+    qr_code: str = Field(min_length=1, max_length=2000)
+
+    @field_validator("qr_code")
+    @classmethod
+    def validate_scan_qr_code(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("QR code cannot be empty")
+        return s
+
+
+class AssetQrScanResponse(BaseModel):
+    valid: bool
+    stale_label: bool = False
+    message: str
+    asset_id: str
+    assigned_person_id: str
+    asset_name: str
+    assigned_person_name: str
+    assigned_designation: str
+    assigned_person_display: str
+    assigned_location: str
+    department: str | None = None
+    category: str | None = None
+    status: str
+    qr_code_value: str
 
 
 class AssetMovementOut(BaseModel):
@@ -487,6 +529,20 @@ GatePassTypeValue = Literal["Asset Movement", "Returnable", "Non-Returnable", "M
 GatePassStatusValue = Literal["Pending", "Approved", "Rejected", "Active", "Completed", "Escalated"]
 
 
+class GatePassChecklistItemIn(BaseModel):
+    key: str = Field(min_length=1, max_length=64)
+    label: str = Field(min_length=1, max_length=255)
+    checked: bool
+    notes: str | None = Field(default=None, max_length=500)
+
+
+class GatePassChecklistItemOut(BaseModel):
+    key: str
+    label: str
+    checked: bool
+    notes: str | None = None
+
+
 class GatePassHistoryOut(BaseModel):
     history_id: str
     timestamp: datetime
@@ -494,6 +550,7 @@ class GatePassHistoryOut(BaseModel):
     performed_by: str
     note: str | None
     status_snapshot: str
+    checklist: list[GatePassChecklistItemOut] = Field(default_factory=list)
 
     model_config = {"from_attributes": True}
 
@@ -566,6 +623,7 @@ class GatePassVerificationRequest(BaseModel):
     entry_gate: str | None = Field(default=None, min_length=1, max_length=120)
     entry_notes: str | None = Field(default=None, max_length=2000)
     qr_code: str = Field(min_length=1, max_length=500)
+    checklist: list[GatePassChecklistItemIn] | None = Field(default=None)
 
     @field_validator("qr_code")
     @classmethod
@@ -1235,6 +1293,8 @@ class GuardLogChecklistItemOut(BaseModel):
     title: str
     status: str
     verified: bool
+    key: str | None = None
+    notes: str | None = None
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -1470,6 +1530,7 @@ class SuperAdminUserCreate(BaseModel):
     email: str = Field(min_length=5, max_length=255)
     employee_id: str = Field(min_length=2, max_length=64)
     role: Role
+    designation: str | None = Field(default=None, max_length=120)
     department: str | None = Field(default=None, max_length=120)
     password: str = Field(min_length=8, max_length=128)
 
@@ -1478,6 +1539,7 @@ class SuperAdminUserUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=120)
     email: str | None = Field(default=None, min_length=5, max_length=255)
     role: Role | None = None
+    designation: str | None = Field(default=None, max_length=120)
     department: str | None = Field(default=None, max_length=120)
     is_active: bool | None = None
 

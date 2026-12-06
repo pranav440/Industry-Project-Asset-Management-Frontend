@@ -622,6 +622,63 @@ export const GatePassDetailsPage: React.FC<GatePassDetailsPageProps> = ({
                     </div>
                     <span className="amx-timeline-meta">Performed by: {evt.performedBy}</span>
                     {evt.note && <div className="amx-timeline-note">{evt.note}</div>}
+                    {evt.checklist && evt.checklist.length > 0 && (
+                      <div
+                        data-testid={`gp-history-checklist-${evt.id}`}
+                        style={{
+                          marginTop: '10px',
+                          padding: '10px 12px',
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid var(--amx-dash-border-light, #e2e8f0)',
+                          borderRadius: '8px',
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: '8px',
+                            marginBottom: '8px',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            color: '#0f172a',
+                          }}
+                        >
+                          <span>6-Point Checkpoint Inspection</span>
+                          <span style={{ color: '#00687a', fontFamily: 'JetBrains Mono, monospace' }}>
+                            {evt.checklist.filter((c) => c.checked).length} / {evt.checklist.length} Verified •{' '}
+                            {evt.action.toLowerCase().includes('entry')
+                              ? gatePass.gateActivity.entryGate || 'Entry Gate'
+                              : gatePass.gateActivity.exitGate || 'Exit Gate'}
+                          </span>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '6px' }}>
+                          {evt.checklist.map((item) => (
+                            <div
+                              key={item.key}
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                fontSize: '12px',
+                                color: item.checked ? '#0f172a' : '#64748b',
+                              }}
+                            >
+                              <span
+                                className="material-symbols-outlined"
+                                style={{ fontSize: '15px', color: item.checked ? '#059669' : '#94a3b8' }}
+                                aria-hidden="true"
+                              >
+                                {item.checked ? 'check_circle' : 'radio_button_unchecked'}
+                              </span>
+                              <span>{item.label}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}

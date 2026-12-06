@@ -10,8 +10,10 @@ from app.database import (
     SessionLocal,
     engine,
     ensure_consumable_audit_schema,
+    ensure_asset_custodian_qr_schema,
     ensure_asset_valuation_schema,
     ensure_department_and_user_schema,
+    ensure_gate_pass_checklist_schema,
     ensure_maintenance_and_admin_schema,
     ensure_notification_schema,
     ensure_request_attachment_schema,
@@ -42,6 +44,8 @@ async def lifespan(_app: FastAPI):
     ensure_department_and_user_schema()
     ensure_notification_schema()
     ensure_maintenance_and_admin_schema()
+    ensure_gate_pass_checklist_schema()
+    ensure_asset_custodian_qr_schema()
     db = SessionLocal()
     try:
         seed_users(db)

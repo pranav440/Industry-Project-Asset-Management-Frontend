@@ -44,6 +44,8 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
     specification: '',
     location: '',
     custodian: '',
+    custodianId: '',
+    custodianDesignation: '',
     purchaseDate: '',
     vendorName: '',
     totalCost: '',
@@ -230,6 +232,8 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
       serialNumber: record.serial_number || 'Not available',
       assignedCustodianDepartment: record.custodian,
       assignedCustodianName: record.custodian,
+      custodianId: record.custodian_id ?? null,
+      custodianDesignation: record.custodian_designation ?? null,
       assignedLocation: record.location,
       assignedSubLocation: 'Floor Unit',
       warrantyStatus: record.warranty_period || 'Not recorded',
@@ -244,6 +248,8 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
       qrExplanation: record.qr_code_value
         ? `Asset Tag Value: ${record.qr_code_value}`
         : 'Asset QR Tag recorded in inventory ledger.',
+      qrCodeValue: record.qr_code_value,
+      qrPayloadText: record.qr_payload_text ?? null,
       lifecycleStages: computeLifecycleStages(
         record.status,
         record.purchase_date,
@@ -328,6 +334,8 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
         specification: mapped.specification === 'Not available' ? '' : mapped.specification,
         location: mapped.assignedLocation,
         custodian: mapped.assignedCustodianDepartment,
+        custodianId: mapped.custodianId || '',
+        custodianDesignation: mapped.custodianDesignation || '',
         purchaseDate: record.purchase_date,
         vendorName: mapped.acquisition.vendorName,
         totalCost: record.total_cost,
@@ -528,6 +536,12 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
         serialNumber: formState.serialNumber.trim() || undefined,
         location: formState.location.trim(),
         custodian: formState.custodian.trim(),
+        ...(formState.custodianId.trim() || asset.custodianId
+          ? { custodianId: formState.custodianId.trim() }
+          : {}),
+        ...(formState.custodianDesignation.trim() || asset.custodianDesignation
+          ? { custodianDesignation: formState.custodianDesignation.trim() }
+          : {}),
         purchaseDate: formState.purchaseDate,
         vendorName: formState.vendorName.trim(),
         totalCost: formState.totalCost.trim(),
@@ -848,6 +862,24 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
                   />
                 </div>
                 <div className="amx-field-group">
+                  <label className="amx-field-label" htmlFor="edit-asset-custodian-id">Assigned Person ID</label>
+                  <input
+                    id="edit-asset-custodian-id"
+                    placeholder="e.g., EMP001"
+                    value={formState.custodianId}
+                    onChange={(e) => setFormState((current) => ({ ...current, custodianId: e.target.value }))}
+                  />
+                </div>
+                <div className="amx-field-group">
+                  <label className="amx-field-label" htmlFor="edit-asset-custodian-designation">Assigned Person Designation</label>
+                  <input
+                    id="edit-asset-custodian-designation"
+                    placeholder="e.g., HR Manager"
+                    value={formState.custodianDesignation}
+                    onChange={(e) => setFormState((current) => ({ ...current, custodianDesignation: e.target.value }))}
+                  />
+                </div>
+                <div className="amx-field-group">
                   <label className="amx-field-label" htmlFor="edit-asset-purchase-date">Purchase Date</label>
                   <input
                     id="edit-asset-purchase-date"
@@ -949,7 +981,10 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
               <div className="amx-spec-box">
                 <span className="amx-spec-label">Assigned Custodian</span>
                 <span className="amx-spec-val">{asset.assignedCustodianDepartment}</span>
-                <span className="amx-spec-sub">{asset.assignedCustodianName}</span>
+                <span className="amx-spec-sub">
+                  {asset.custodianId ? `${asset.custodianId} • ` : ''}
+                  {asset.custodianDesignation || asset.assignedCustodianName}
+                </span>
               </div>
               <div className="amx-spec-box">
                 <span className="amx-spec-label">Assigned Location</span>
@@ -997,6 +1032,62 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
 
             <p className="amx-qr-id-text">{asset.id}</p>
             <p className="amx-qr-desc">{asset.qrExplanation}</p>
+
+            <div
+              style={{
+                width: '100%',
+                marginTop: '10px',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                background: 'var(--amx-dash-surface-low, #f8fafc)',
+                border: '1px solid var(--amx-dash-border-light, #e2e8f0)',
+                fontSize: '12px',
+                display: 'grid',
+                gap: '4px',
+                textAlign: 'left',
+              }}
+            >
+              <div>
+                <strong>Asset ID:</strong> {asset.id}
+              </div>
+              <div>
+                <strong>Assigned Person ID:</strong> {asset.custodianId || 'Unassigned'}
+              </div>
+              <div>
+                <strong>Asset Name:</strong> {asset.name}
+              </div>
+              <div>
+                <strong>Assigned Person:</strong>{' '}
+                {asset.custodianDesignation
+                  ? `${asset.assignedCustodianName || 'Unassigned'} — ${asset.custodianDesignation}`
+                  : asset.assignedCustodianName || 'Unassigned'}
+              </div>
+              <div>
+                <strong>Assigned Location:</strong> {asset.assignedLocation}
+              </div>
+            </div>
+
+            {asset.qrCodeDataUrl && (
+              <a
+                href={asset.qrCodeDataUrl}
+                download={`${asset.id}-qr-label.png`}
+                className="amx-btn amx-btn-outline"
+                style={{
+                  marginTop: '10px',
+                  width: '100%',
+                  justifyContent: 'center',
+                  textDecoration: 'none',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
+                  download
+                </span>
+                Download QR Label
+              </a>
+            )}
           </div>
         </div>
 

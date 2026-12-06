@@ -340,6 +340,14 @@ describe('GuardGateVerificationPage Recovery & Backend Integration', () => {
         exit_gate: 'Gate-01A',
         exit_notes: undefined,
         qr_code: 'assetmx:pass:GP-2026-TEST',
+        checklist: expect.arrayContaining([
+          expect.objectContaining({ key: 'qr_authenticated', checked: true }),
+          expect.objectContaining({ key: 'transporter_id_verified', checked: true }),
+          expect.objectContaining({ key: 'serial_tags_inspected', checked: true }),
+          expect.objectContaining({ key: 'tamper_seals_intact', checked: true }),
+          expect.objectContaining({ key: 'vehicle_plate_logged', checked: true }),
+          expect.objectContaining({ key: 'safety_hazmat_cleared', checked: true }),
+        ]),
       });
       expect(screen.getAllByText(/GATE CLEARED/i).length).toBeGreaterThan(0);
     });
@@ -394,6 +402,14 @@ describe('GuardGateVerificationPage Recovery & Backend Integration', () => {
         entry_gate: 'Gate-01A',
         entry_notes: undefined,
         qr_code: 'assetmx:pass:GP-2026-TEST',
+        checklist: expect.arrayContaining([
+          expect.objectContaining({ key: 'qr_authenticated', checked: true }),
+          expect.objectContaining({ key: 'transporter_id_verified', checked: true }),
+          expect.objectContaining({ key: 'serial_tags_inspected', checked: true }),
+          expect.objectContaining({ key: 'tamper_seals_intact', checked: true }),
+          expect.objectContaining({ key: 'vehicle_plate_logged', checked: true }),
+          expect.objectContaining({ key: 'safety_hazmat_cleared', checked: true }),
+        ]),
       });
     });
   });
@@ -449,5 +465,19 @@ describe('GuardGateVerificationPage Recovery & Backend Integration', () => {
     expect(item3Checkbox.checked).toBe(true);
     expect(screen.getAllByText(/Verified/i).length).toBeGreaterThan(0);
     expect(screen.getByText(/All manifest items and serial tags manually confirmed by guard inspection/i)).toBeDefined();
+  });
+
+  it('13. Non-Returnable Active pass is marked clearance ineligible and blocked from entry verification', async () => {
+    (gatePassApi.getGatePass as any).mockResolvedValue({
+      ...mockActiveReturnablePass,
+      passType: 'Non-Returnable',
+    });
+
+    render(<GuardGateVerificationPage passId="GP-2026-TEST" />);
+    await waitFor(() => expect(screen.getByText('Precision Laser Kit')).toBeDefined());
+
+    const clearanceBtn = screen.getByRole('button', { name: /Clearance Ineligible/i });
+    expect(clearanceBtn.hasAttribute('disabled')).toBe(true);
+    expect(gatePassApi.verifyEntryGatePass).not.toHaveBeenCalled();
   });
 });

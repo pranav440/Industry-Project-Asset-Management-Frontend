@@ -1,6 +1,6 @@
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import (
@@ -32,7 +32,7 @@ from app.models import (
     User,
     UserRole,
 )
-from app.routers.assets import _asset_id, _qr_data_url
+from app.routers.assets import _asset_id, _build_asset_qr_text, _qr_data_url
 from app.security import hash_password
 
 SEED_PASSWORD = "AssetMX@123"
@@ -53,6 +53,7 @@ SEED_USERS = [
         "email": "employee@assetmx.local",
         "employee_id": "EMP001",
         "role": UserRole.employee,
+        "designation": "Operations Specialist",
         "department": "Engineering",
     },
     {
@@ -60,6 +61,7 @@ SEED_USERS = [
         "email": "host@assetmx.local",
         "employee_id": "HST001",
         "role": UserRole.host,
+        "designation": "Department Coordinator",
         "department": "Facilities & Security",
     },
     {
@@ -67,6 +69,7 @@ SEED_USERS = [
         "email": "admin@assetmx.local",
         "employee_id": "ADM001",
         "role": UserRole.admin,
+        "designation": "Asset & Facilities Admin",
         "department": "Operations",
     },
     {
@@ -74,6 +77,7 @@ SEED_USERS = [
         "email": "guard@assetmx.local",
         "employee_id": "GRD001",
         "role": UserRole.guard,
+        "designation": "Security Checkpoint Officer",
         "department": "Facilities & Security",
     },
     {
@@ -81,6 +85,7 @@ SEED_USERS = [
         "email": "superadmin@assetmx.local",
         "employee_id": "SAD001",
         "role": UserRole.superadmin,
+        "designation": "Platform Governance Lead",
         "department": "Executive Administration",
     },
     {
@@ -88,6 +93,7 @@ SEED_USERS = [
         "email": "depthead@assetmx.local",
         "employee_id": "DHD001",
         "role": UserRole.department_head,
+        "designation": "Engineering Department Head",
         "department": "Engineering",
     },
     {
@@ -95,6 +101,7 @@ SEED_USERS = [
         "email": "finance@assetmx.local",
         "employee_id": "FIN001",
         "role": UserRole.finance,
+        "designation": "Finance & Audit Officer",
         "department": "Finance & Accounting",
     },
 ]
@@ -265,20 +272,31 @@ def seed_users(db: Session) -> None:
     seed_departments(db)
     password_hash = hash_password(SEED_PASSWORD)
     for row in SEED_USERS:
-        user = db.scalar(select(User).where(User.email == row["email"]))
+        user = db.scalar(
+            select(User).where(
+                or_(User.email == row["email"], User.employee_id == row["employee_id"])
+            )
+        )
         if user is None:
             dept = db.scalar(select(Department).where(Department.name == row.get("department")))
             dept_id = dept.id if dept else None
             db.add(User(**row, department_id=dept_id, password_hash=password_hash, is_active=True))
-        elif user.department is None and row.get("department"):
-            user.department = row["department"]
-            dept = db.scalar(select(Department).where(Department.name == row["department"]))
-            if dept:
-                user.department_id = dept.id
+        else:
+            if user.department is None and row.get("department"):
+                user.department = row["department"]
+                dept = db.scalar(select(Department).where(Department.name == row["department"]))
+                if dept:
+                    user.department_id = dept.id
+            if getattr(user, "designation", None) is None and row.get("designation"):
+                user.designation = row["designation"]
     db.commit()
 
 
 def seed_demo_assets(db: Session) -> None:
+    users_by_name = {
+        u.full_name.lower(): u
+        for u in db.scalars(select(User)).all()
+    }
     existing_keys = {
         (asset.name, asset.invoice_reference)
         for asset in db.scalars(select(Asset)).all()
@@ -289,13 +307,22 @@ def seed_demo_assets(db: Session) -> None:
             continue
         asset_id = _asset_id(db)
         qr_value = f"assetmx:{asset_id}"
-        assets_to_add.append(Asset(
+        matched_user = users_by_name.get(demo["custodian"].lower())
+        custodian_id = matched_user.employee_id if matched_user else None
+        custodian_designation = (
+            matched_user.designation
+            if matched_user and matched_user.designation
+            else f"{demo['custodian']} Unit"
+        )
+        new_asset = Asset(
             asset_id=asset_id,
             name=demo["name"],
             category=demo["category"],
             specification=f'{demo["subcategory"]}: {demo["specification"]}',
             location=demo["location"],
             custodian=demo["custodian"],
+            custodian_id=custodian_id,
+            custodian_designation=custodian_designation,
             purchase_date=demo["purchase_date"],
             vendor_name=demo["vendor_name"],
             total_cost=demo["total_cost"],
@@ -303,10 +330,26 @@ def seed_demo_assets(db: Session) -> None:
             invoice_reference=demo["purchase_order"],
             status=demo["status"],
             qr_code_value=qr_value,
-            qr_code_data_url=_qr_data_url(qr_value),
-        ))
+            qr_code_data_url="",
+        )
+        new_asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(new_asset))
+        assets_to_add.append(new_asset)
     if assets_to_add:
         db.add_all(assets_to_add)
+        db.commit()
+
+    # Backfill custodian_id / custodian_designation and refresh QR sticker on existing seeded assets if missing
+    dirty = False
+    for asset in db.scalars(select(Asset)).all():
+        if not asset.custodian_id and asset.custodian:
+            matched_user = users_by_name.get(asset.custodian.lower())
+            if matched_user:
+                asset.custodian_id = matched_user.employee_id
+                if not asset.custodian_designation and matched_user.designation:
+                    asset.custodian_designation = matched_user.designation
+                asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(asset))
+                dirty = True
+    if dirty:
         db.commit()
 
 

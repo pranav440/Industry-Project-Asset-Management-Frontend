@@ -16,6 +16,8 @@ interface FormState {
   specification: string;
   location: string;
   custodian: string;
+  custodianId: string;
+  custodianDesignation: string;
   purchaseDate: string;
   vendorName: string;
   totalCost: string;
@@ -46,6 +48,8 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
     specification: '',
     location: '',
     custodian: '',
+    custodianId: '',
+    custodianDesignation: '',
     purchaseDate: '',
     vendorName: '',
     totalCost: '',
@@ -63,8 +67,14 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
   const [apiError, setApiError] = useState<string | null>(null);
   const [successInfo, setSuccessInfo] = useState<{
     assetId: string;
+    assetName?: string;
+    assignedPersonId?: string | null;
+    assignedPersonName?: string;
+    assignedDesignation?: string | null;
+    assignedLocation?: string;
     qrCodeValue?: string;
     qrCodeDataUrl?: string;
+    qrPayloadText?: string | null;
     message: string;
   } | null>(null);
 
@@ -173,6 +183,10 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
       specification: formData.specification.trim() || undefined,
       location: formData.location,
       custodian: formData.custodian,
+      ...(formData.custodianId.trim() ? { custodianId: formData.custodianId.trim() } : {}),
+      ...(formData.custodianDesignation.trim()
+        ? { custodianDesignation: formData.custodianDesignation.trim() }
+        : {}),
       purchaseDate: formData.purchaseDate,
       vendorName: formData.vendorName.trim(),
       totalCost: formData.totalCost.trim(),
@@ -190,8 +204,14 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
       const result = await registerNewAsset(payload);
       setSuccessInfo({
         assetId: result.asset_id,
+        assetName: result.name,
+        assignedPersonId: result.custodian_id,
+        assignedPersonName: result.custodian,
+        assignedDesignation: result.custodian_designation,
+        assignedLocation: result.location,
         qrCodeValue: result.qr_code_value,
         qrCodeDataUrl: result.qr_code_data_url,
+        qrPayloadText: result.qr_payload_text,
         message: `Asset ${result.asset_id} has been added to the asset registry and a unique QR identification has been generated.`,
       });
       setApiError(null);
@@ -224,6 +244,8 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
       specification: '',
       location: '',
       custodian: '',
+      custodianId: '',
+      custodianDesignation: '',
       purchaseDate: '',
       vendorName: '',
       totalCost: '',
@@ -609,6 +631,42 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
                   </div>
                 </div>
 
+                <div className="amx-fields-grid-2">
+                  <div className="amx-form-group">
+                    <label className="amx-label" htmlFor="assignedPersonIdInput">
+                      Assigned Person ID (Employee ID)
+                    </label>
+                    <div className="amx-input-wrap">
+                      <input
+                        id="assignedPersonIdInput"
+                        type="text"
+                        className="amx-input"
+                        placeholder="e.g., EMP001"
+                        value={formData.custodianId}
+                        onChange={(e) => handleInputChange('custodianId', e.target.value)}
+                      />
+                      <span className="material-symbols-outlined amx-input-icon">badge</span>
+                    </div>
+                  </div>
+
+                  <div className="amx-form-group">
+                    <label className="amx-label" htmlFor="assignedPersonDesignationInput">
+                      Assigned Person Designation
+                    </label>
+                    <div className="amx-input-wrap">
+                      <input
+                        id="assignedPersonDesignationInput"
+                        type="text"
+                        className="amx-input"
+                        placeholder="e.g., HR Manager"
+                        value={formData.custodianDesignation}
+                        onChange={(e) => handleInputChange('custodianDesignation', e.target.value)}
+                      />
+                      <span className="material-symbols-outlined amx-input-icon">work</span>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="amx-info-banner">
                   <span className="material-symbols-outlined" style={{ fontSize: '20px', color: 'var(--amx-dash-secondary)' }}>
                     info
@@ -959,6 +1017,70 @@ export const AddNewAssetPage: React.FC<AddNewAssetPageProps> = ({
                   <span className="amx-qr-binding-pill">
                     {successInfo ? `BOUND: ${successInfo.qrCodeValue}` : 'QR WILL BE BOUND UPON REGISTRATION'}
                   </span>
+
+                  <div
+                    style={{
+                      width: '100%',
+                      marginTop: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      backgroundColor: 'var(--amx-dash-surface-low, #f8fafc)',
+                      border: '1px solid var(--amx-dash-border, #e2e8f0)',
+                      fontSize: '12px',
+                      display: 'grid',
+                      gap: '4px',
+                      textAlign: 'left',
+                    }}
+                  >
+                    <div>
+                      <strong>Asset ID:</strong>{' '}
+                      {successInfo?.assetId || 'Auto-assigned on registration'}
+                    </div>
+                    <div>
+                      <strong>Assigned Person ID:</strong>{' '}
+                      {successInfo?.assignedPersonId ??
+                        (formData.custodianId.trim() || 'Unassigned')}
+                    </div>
+                    <div>
+                      <strong>Asset Name:</strong>{' '}
+                      {successInfo?.assetName || formData.name.trim() || '—'}
+                    </div>
+                    <div>
+                      <strong>Assigned Person:</strong>{' '}
+                      {(() => {
+                        const person =
+                          successInfo?.assignedPersonName || formData.custodian || 'Unassigned';
+                        const designation =
+                          successInfo?.assignedDesignation ??
+                          (formData.custodianDesignation.trim() || null);
+                        return designation ? `${person} — ${designation}` : person;
+                      })()}
+                    </div>
+                    <div>
+                      <strong>Assigned Location:</strong>{' '}
+                      {successInfo?.assignedLocation || formData.location || '—'}
+                    </div>
+                  </div>
+
+                  {successInfo?.qrCodeDataUrl && (
+                    <a
+                      href={successInfo.qrCodeDataUrl}
+                      download={`${successInfo.assetId}-qr-label.png`}
+                      className="amx-secondary-btn"
+                      style={{
+                        marginTop: '8px',
+                        textDecoration: 'none',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
+                        download
+                      </span>
+                      Download QR Label
+                    </a>
+                  )}
                 </div>
               </section>
 

@@ -1,5 +1,7 @@
 import { getToken } from '../auth/session';
-import type { GatePassItemData, GatePassStatus, GatePassType } from '../data/gatePassData';
+import type { GatePassChecklistItem, GatePassItemData, GatePassStatus, GatePassType } from '../data/gatePassData';
+
+export type { GatePassChecklistItem };
 
 export type GatePassApiType = 'Asset Movement' | 'Returnable' | 'Non-Returnable' | 'Maintenance';
 export type GatePassApiStatus = 'Pending' | 'Approved' | 'Rejected' | 'Active' | 'Completed' | 'Escalated';
@@ -11,6 +13,7 @@ export interface GatePassHistoryApiRecord {
   performed_by: string;
   note: string | null;
   status_snapshot: string;
+  checklist?: GatePassChecklistItem[];
 }
 
 export interface GatePassApiRecord {
@@ -156,6 +159,7 @@ export function mapGatePassApiRecord(apiRecord: GatePassApiRecord): GatePassItem
       performedBy: entry.performed_by,
       note: entry.note ?? undefined,
       statusSnapshot: entry.status_snapshot as GatePassStatus,
+      checklist: Array.isArray(entry.checklist) ? entry.checklist : [],
     })),
     qrCodeValue: apiRecord.qr_code_value ?? undefined,
     qrCodeDataUrl: apiRecord.qr_code_data_url ?? undefined,
@@ -239,7 +243,7 @@ export function decideGatePass(
 
 export function verifyExitGatePass(
   passId: string,
-  payload: { exit_gate: string; exit_notes?: string; qr_code: string },
+  payload: { exit_gate: string; exit_notes?: string; qr_code: string; checklist?: GatePassChecklistItem[] },
 ): Promise<GatePassApiRecord> {
   return request<GatePassApiRecord>(`/api/gate-passes/${encodeURIComponent(passId)}/exit-verification`, {
     method: 'POST',
@@ -249,7 +253,7 @@ export function verifyExitGatePass(
 
 export function verifyEntryGatePass(
   passId: string,
-  payload: { entry_gate: string; entry_notes?: string; qr_code: string },
+  payload: { entry_gate: string; entry_notes?: string; qr_code: string; checklist?: GatePassChecklistItem[] },
 ): Promise<GatePassApiRecord> {
   return request<GatePassApiRecord>(`/api/gate-passes/${encodeURIComponent(passId)}/entry-verification`, {
     method: 'POST',

@@ -17,11 +17,63 @@ export interface ManifestAssetItem {
 
 export interface ChecklistItem {
   id: number;
+  key?: string;
   title: string;
   description: string;
   checked: boolean;
   locked: boolean;
 }
+
+export const DEFAULT_GATE_INSPECTION_CHECKLIST: ChecklistItem[] = [
+  {
+    id: 1,
+    key: 'qr_authenticated',
+    title: 'Server-Side Gate Pass QR Authenticated',
+    description: 'Mandatory server-side QR validation under SRS QR-03',
+    checked: false,
+    locked: true,
+  },
+  {
+    id: 2,
+    key: 'transporter_id_verified',
+    title: 'Transporter ID & Driver Clearance Verified',
+    description: 'Cross-check government photo ID against approved dispatch list',
+    checked: false,
+    locked: false,
+  },
+  {
+    id: 3,
+    key: 'serial_tags_inspected',
+    title: 'Physical Serial Numbers & Tags Inspected',
+    description: 'Guard physical inspection of hardware labels, serial tags, and custody handover',
+    checked: false,
+    locked: false,
+  },
+  {
+    id: 4,
+    key: 'tamper_seals_intact',
+    title: 'Cargo Tamper Seals Intact',
+    description: 'Inspect container security seal integrity',
+    checked: false,
+    locked: false,
+  },
+  {
+    id: 5,
+    key: 'vehicle_plate_logged',
+    title: 'Vehicle Registration & Plate Logged',
+    description: 'Match vehicle registration plate at checkpoint bay',
+    checked: false,
+    locked: false,
+  },
+  {
+    id: 6,
+    key: 'safety_hazmat_cleared',
+    title: 'Safety & Hazardous Materials Check',
+    description: 'Inspect lithium/battery compliance and safety clearance',
+    checked: false,
+    locked: false,
+  },
+];
 
 export interface GuardGatePassManifest {
   passId: string;

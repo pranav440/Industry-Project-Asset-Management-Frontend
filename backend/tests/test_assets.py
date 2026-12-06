@@ -1034,3 +1034,139 @@ def test_admin_list_assets_status_and_filters_tolerance():
     assert any(a["asset_id"] == second["asset_id"] for a in res_maint.json()["items"])
     assert not any(a["asset_id"] == first["asset_id"] for a in res_maint.json()["items"])
 
+
+def test_enriched_asset_qr_payload_and_scan_lookup():
+    from datetime import date
+    from app.models import GatePass, GatePassStatus, GatePassType
+    from app.routers.gate_passes import router as gate_passes_router
+
+    client, session_factory, _, _ = make_client()
+    client.app.include_router(gate_passes_router)
+
+    create_res = client.post(
+        "/api/assets",
+        json={
+            **asset_payload("Dell Latitude 5540", "HR Room"),
+            "custodian": "Priya Nair",
+            "custodian_id": "EMP001",
+            "custodian_designation": "HR Manager",
+        },
+    )
+    assert create_res.status_code == 201
+    created = create_res.json()
+    asset_id = created["asset_id"]
+    qr_token = created["qr_code_value"]
+    qr_payload = created["qr_payload_text"]
+
+    assert created["qr_code_data_url"].startswith("data:image/png;base64,")
+    assert f"Asset ID: {asset_id}" in qr_payload
+    assert "Assigned Person ID: EMP001" in qr_payload
+    assert "Asset Name: Dell Latitude 5540" in qr_payload
+    assert "Assigned Person: Priya Nair — HR Manager" in qr_payload
+    assert "Assigned Location: HR Room" in qr_payload
+    assert f"Verification Token: {qr_token}" in qr_payload
+
+    # 1. Scanning the full multi-line payload resolves all 5 fields cleanly
+    scan_multi = client.post("/api/assets/scan-qr", json={"qr_code": qr_payload})
+    assert scan_multi.status_code == 200
+    scan_data = scan_multi.json()
+    assert scan_data["valid"] is True
+    assert scan_data["stale_label"] is False
+    assert scan_data["asset_id"] == asset_id
+    assert scan_data["assigned_person_id"] == "EMP001"
+    assert scan_data["asset_name"] == "Dell Latitude 5540"
+    assert scan_data["assigned_person_name"] == "Priya Nair"
+    assert scan_data["assigned_designation"] == "HR Manager"
+    assert scan_data["assigned_person_display"] == "Priya Nair (HR Manager)"
+    assert scan_data["assigned_location"] == "HR Room"
+
+    # 2. Scanning raw token also resolves identically
+    scan_raw = client.post("/api/assets/scan-qr", json={"qr_code": qr_token})
+    assert scan_raw.status_code == 200
+    assert scan_raw.json()["asset_id"] == asset_id
+    assert scan_raw.json()["stale_label"] is False
+
+    # 3. Updating asset auto-refreshes QR payload; scanning old label reports stale_label=True
+    update_res = client.put(
+        f"/api/assets/{asset_id}",
+        json={
+            "location": "Finance Annex",
+            "custodian": "Rohan Mehta",
+            "custodian_id": "EMP042",
+            "custodian_designation": "Finance Lead",
+        },
+    )
+    assert update_res.status_code == 200
+    updated = update_res.json()
+    assert "Assigned Location: Finance Annex" in updated["qr_payload_text"]
+    assert "Assigned Person: Rohan Mehta — Finance Lead" in updated["qr_payload_text"]
+    assert updated["qr_code_value"] == qr_token
+
+    stale_scan = client.post("/api/assets/scan-qr", json={"qr_code": qr_payload})
+    assert stale_scan.status_code == 200
+    stale_data = stale_scan.json()
+    assert stale_data["valid"] is True
+    assert stale_data["stale_label"] is True
+    assert stale_data["assigned_person_id"] == "EMP042"
+    assert stale_data["assigned_person_name"] == "Rohan Mehta"
+    assert stale_data["assigned_designation"] == "Finance Lead"
+    assert stale_data["assigned_location"] == "Finance Annex"
+
+    # 4. Forged token & unknown asset errors
+    bad_token_res = client.post(
+        "/api/assets/scan-qr",
+        json={"qr_code": f"assetmx:{asset_id}:forgedtoken"},
+    )
+    assert bad_token_res.status_code == 400
+
+    missing_res = client.post(
+        "/api/assets/scan-qr",
+        json={"qr_code": "assetmx:AST-9999-MISSING:0000"},
+    )
+    assert missing_res.status_code == 404
+
+    # 5. Gate pass validate-qr accepts enriched multi-line asset QR
+    with session_factory() as db:
+        gp = GatePass(
+            pass_id="GP-2026-QR99",
+            requester_name="Test Admin",
+            asset_or_item=f"{asset_id} - {updated['name']}",
+            pass_type=GatePassType.returnable,
+            request_date=date.today(),
+            status=GatePassStatus.approved,
+            destination="Offsite Repair",
+            purpose="Calibration",
+        )
+        db.add(gp)
+        db.commit()
+
+    gp_val = client.post(
+        "/api/gate-passes/validate-qr",
+        json={
+            "qr_code": updated["qr_payload_text"],
+            "expected_pass_id": "GP-2026-QR99",
+            "target_action": "exit",
+        },
+    )
+    assert gp_val.status_code == 200
+    gp_val_json = gp_val.json()
+    assert gp_val_json["valid"] is True
+    assert gp_val_json["resolved_format"] == "asset_tag"
+    assert gp_val_json["pass_id"] == "GP-2026-QR99"
+
+    # 6. Asset transfer accepts enriched multi-line QR payload and records new custodian metadata
+    trf_res = client.post(
+        f"/api/assets/{asset_id}/transfer",
+        json={
+            "destination_location": "Security Vault",
+            "new_custodian": "Asha Iyer",
+            "to_custodian_id": "EMP088",
+            "to_custodian_designation": "Security Lead",
+            "qr_code": updated["qr_payload_text"],
+            "transfer_reason": "Audit custody move",
+        },
+    )
+    assert trf_res.status_code == 201
+    assert trf_res.json()["asset"]["status"] == "In Transit"
+
+

@@ -3,6 +3,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { getUser } from '../auth/session';
 import { type GatePassItemData } from '../data/gatePassData';
+import { DEFAULT_GATE_INSPECTION_CHECKLIST, type ChecklistItem } from '../data/guardGateVerificationData';
 import {
   escalateGatePass,
   getGatePass,
@@ -13,6 +14,8 @@ import {
   GatePassApiError,
   type GatePassQRValidationResult,
 } from '../api/gatePassApi';
+import { scanAssetQr, type AssetQrScanResponse } from '../api/assetApi';
+import { AssetQrScanCard } from '../components/AssetQrScanCard';
 import './GatePassDetails.css';
 import './GateVerification.css';
 
@@ -50,7 +53,11 @@ export const GateVerificationPage: React.FC<GateVerificationPageProps> = ({
   const [qrInput, setQrInput] = useState('');
   const [isValidatingQR, setIsValidatingQR] = useState(false);
   const [qrValidation, setQrValidation] = useState<GatePassQRValidationResult | null>(null);
+  const [scannedAssetIdentity, setScannedAssetIdentity] = useState<AssetQrScanResponse | null>(null);
   const [qrValidationTimestamp, setQrValidationTimestamp] = useState<string | null>(null);
+  const [checklist, setChecklist] = useState<ChecklistItem[]>(() =>
+    DEFAULT_GATE_INSPECTION_CHECKLIST.map((item) => ({ ...item, checked: false }))
+  );
 
   // Input method tracking: 'camera' | 'hardware' | 'manual'
   const [qrInputMethod, setQrInputMethod] = useState<'camera' | 'hardware' | 'manual' | null>(null);
@@ -179,9 +186,21 @@ export const GateVerificationPage: React.FC<GateVerificationPageProps> = ({
             setQrValidationTimestamp(
               new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
             );
+            const isAssetQr =
+              result.resolved_format === 'asset_tag' ||
+              /Asset ID:/i.test(cleanQr) ||
+              /^assetmx:(?!pass:)/i.test(cleanQr);
+            if (isAssetQr && typeof scanAssetQr === 'function') {
+              void scanAssetQr(cleanQr)
+                .then((identity) => setScannedAssetIdentity(identity))
+                .catch(() => setScannedAssetIdentity(null));
+            } else {
+              setScannedAssetIdentity(null);
+            }
 
             if (result.valid && result.pass_id === passId && result.action_eligible) {
               setCameraStatus('success');
+              setChecklist((prev) => prev.map((c) => (c.id === 1 ? { ...c, checked: true } : c)));
               showToast(`QR Authenticated: Bound to ${result.pass_id} (${result.resolved_format}).`);
               setTimeout(() => {
                 setIsCameraOpen(false);
@@ -386,8 +405,20 @@ export const GateVerificationPage: React.FC<GateVerificationPageProps> = ({
       setQrValidationTimestamp(
         new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
+      const isAssetQr =
+        result.resolved_format === 'asset_tag' ||
+        /Asset ID:/i.test(trimmed) ||
+        /^assetmx:(?!pass:)/i.test(trimmed);
+      if (isAssetQr && typeof scanAssetQr === 'function') {
+        void scanAssetQr(trimmed)
+          .then((identity) => setScannedAssetIdentity(identity))
+          .catch(() => setScannedAssetIdentity(null));
+      } else {
+        setScannedAssetIdentity(null);
+      }
 
       if (result.valid && result.action_eligible) {
+        setChecklist((prev) => prev.map((c) => (c.id === 1 ? { ...c, checked: true } : c)));
         showToast(`QR Authenticated: Bound to ${result.pass_id} (${result.resolved_format}).`);
       } else if (result.valid && !result.action_eligible) {
         showToast(`QR matched, but ineligible for current action: ${result.eligibility_reason}`);
@@ -421,12 +452,22 @@ export const GateVerificationPage: React.FC<GateVerificationPageProps> = ({
       return;
     }
 
+    if (checklist.some((item) => !item.checked)) {
+      showToast('Please complete all 6 gate inspection checklist items before recording exit verification.');
+      return;
+    }
+
     setIsSubmittingExit(true);
     try {
       const updated = await verifyExitGatePass(passId, {
         exit_gate: exitGateInput.trim(),
         exit_notes: exitNotesInput.trim() || undefined,
         qr_code: qrInput.trim(),
+        checklist: checklist.map((item) => ({
+          key: item.key || `item_${item.id}`,
+          label: item.title,
+          checked: item.checked,
+        })),
       });
       const mapped = mapGatePassApiRecord(updated);
       setGatePass(mapped);
@@ -473,12 +514,22 @@ export const GateVerificationPage: React.FC<GateVerificationPageProps> = ({
       return;
     }
 
+    if (checklist.some((item) => !item.checked)) {
+      showToast('Please complete all 6 gate inspection checklist items before recording entry verification.');
+      return;
+    }
+
     setIsSubmittingEntry(true);
     try {
       const updated = await verifyEntryGatePass(passId, {
         entry_gate: entryGateInput.trim(),
         entry_notes: entryNotesInput.trim() || undefined,
         qr_code: qrInput.trim(),
+        checklist: checklist.map((item) => ({
+          key: item.key || `item_${item.id}`,
+          label: item.title,
+          checked: item.checked,
+        })),
       });
       const mapped = mapGatePassApiRecord(updated);
       setGatePass(mapped);
@@ -1117,8 +1168,65 @@ export const GateVerificationPage: React.FC<GateVerificationPageProps> = ({
                 )}
               </div>
             )}
+
+            {scannedAssetIdentity && (
+              <div style={{ marginTop: '14px' }}>
+                <AssetQrScanCard data={scannedAssetIdentity} compact />
+              </div>
+            )}
           </div>
         </div>
+
+        {/* 6-Point Inspection Checklist (SRS QR-03) */}
+        {(isApproved || (isActive && !isNonReturnable)) && (
+          <div className="amx-panel-card" style={{ marginBottom: '24px' }}>
+            <div className="amx-panel-header">
+              <h3 className="amx-panel-title">
+                <span className="material-symbols-outlined" style={{ fontSize: '20px', color: 'var(--amx-dash-primary)' }}>
+                  checklist
+                </span>
+                6-Point Physical Inspection Checklist
+              </h3>
+              <span className="amx-gp-status-badge">
+                {checklist.filter((c) => c.checked).length} / {checklist.length} Complete
+              </span>
+            </div>
+            <div className="amx-panel-body">
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
+                {checklist.map((item) => (
+                  <label
+                    key={item.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid var(--amx-dash-border-light, #e2e8f0)',
+                      backgroundColor: item.checked ? 'rgba(5, 150, 105, 0.05)' : '#ffffff',
+                      cursor: item.locked ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={item.checked}
+                      disabled={item.locked}
+                      onChange={() =>
+                        setChecklist((prev) =>
+                          prev.map((c) => (c.id === item.id && !c.locked ? { ...c, checked: !c.checked } : c))
+                        )
+                      }
+                    />
+                    <div style={{ fontSize: '13px' }}>
+                      <div style={{ fontWeight: 600, color: 'var(--amx-dash-text)' }}>{item.title}</div>
+                      <div style={{ fontSize: '12px', color: 'var(--amx-dash-text-muted)' }}>{item.description}</div>
+                    </div>
+                  </label>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Exit & Entry Verification Actions */}
         <div className="amx-verification-grid">
@@ -1427,6 +1535,21 @@ export const GateVerificationPage: React.FC<GateVerificationPageProps> = ({
                                     </div>
                                     <span className="amx-timeline-meta">Performed by: {evt.performedBy}</span>
                                     {evt.note && <div className="amx-timeline-note">{evt.note}</div>}
+                                    {evt.checklist && evt.checklist.length > 0 && (
+                                      <div style={{ marginTop: '8px', padding: '8px 10px', backgroundColor: '#f8fafc', borderRadius: '6px', border: '1px solid #e2e8f0', fontSize: '12px' }}>
+                                        <div style={{ fontWeight: 700, marginBottom: '4px' }}>
+                                          Inspection Checklist ({evt.checklist.filter((c) => c.checked).length}/{evt.checklist.length} Verified)
+                                        </div>
+                                        {evt.checklist.map((c) => (
+                                          <div key={c.key} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            <span className="material-symbols-outlined" style={{ fontSize: '14px', color: c.checked ? '#059669' : '#94a3b8' }}>
+                                              {c.checked ? 'check_circle' : 'radio_button_unchecked'}
+                                            </span>
+                                            <span>{c.label}</span>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    )}
                                   </div>
                                 </div>
                 ))}

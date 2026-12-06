@@ -72,6 +72,8 @@ export interface AssetDetailsData {
   serialNumber: string;
   assignedCustodianDepartment: string;
   assignedCustodianName: string;
+  custodianId?: string | null;
+  custodianDesignation?: string | null;
   assignedLocation: string;
   assignedSubLocation: string;
   warrantyStatus: string;
@@ -87,6 +89,8 @@ export interface AssetDetailsData {
   maintenanceHistory: MaintenanceHistoryRecord[];
   auditHistory: AuditHistoryRecord[];
   qrCodeDataUrl?: string;
+  qrCodeValue?: string;
+  qrPayloadText?: string | null;
 }
 
 export const ASSET_DETAILS_MOCK_DATA: Record<string, AssetDetailsData> = {

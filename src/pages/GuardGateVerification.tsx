@@ -14,11 +14,14 @@ import {
   type GatePassQRValidationResult,
 } from '../api/gatePassApi';
 import {
+  DEFAULT_GATE_INSPECTION_CHECKLIST,
   RECENT_CHECKPOINT_VERIFICATIONS_INITIAL,
   type ManifestAssetItem,
   type ChecklistItem,
   type RecentVerificationLogItem,
 } from '../data/guardGateVerificationData';
+import { scanAssetQr, type AssetQrScanResponse } from '../api/assetApi';
+import { AssetQrScanCard } from '../components/AssetQrScanCard';
 import './GuardGateVerification.css';
 
 interface GuardGateVerificationPageProps {
@@ -27,50 +30,7 @@ interface GuardGateVerificationPageProps {
   onSignOut?: () => void;
 }
 
-const INITIAL_CHECKLIST_CONFIG: ChecklistItem[] = [
-  {
-    id: 1,
-    title: 'Server-Side Gate Pass QR Authenticated',
-    description: 'Mandatory server-side QR validation under SRS QR-03',
-    checked: false,
-    locked: true,
-  },
-  {
-    id: 2,
-    title: 'Transporter ID & Driver Clearance Verified',
-    description: 'Cross-check government photo ID against approved dispatch list',
-    checked: false,
-    locked: false,
-  },
-  {
-    id: 3,
-    title: 'Physical Serial Numbers & Tags Inspected',
-    description: 'Guard physical inspection of hardware labels, serial tags, and custody handover',
-    checked: false,
-    locked: false,
-  },
-  {
-    id: 4,
-    title: 'Cargo Tamper Seals Intact',
-    description: 'Inspect container security seal integrity',
-    checked: false,
-    locked: false,
-  },
-  {
-    id: 5,
-    title: 'Vehicle Registration & Plate Logged',
-    description: 'Match vehicle registration plate at checkpoint bay',
-    checked: false,
-    locked: false,
-  },
-  {
-    id: 6,
-    title: 'Safety & Hazardous Materials Check',
-    description: 'Inspect lithium/battery compliance and safety clearance',
-    checked: false,
-    locked: false,
-  },
-];
+const INITIAL_CHECKLIST_CONFIG: ChecklistItem[] = DEFAULT_GATE_INSPECTION_CHECKLIST;
 
 export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps> = ({
   passId,
@@ -129,6 +89,7 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
   const [validatedQrCode, setValidatedQrCode] = useState<string>('');
   const [qrValidationTimestamp, setQrValidationTimestamp] = useState<string | null>(null);
   const [qrInputMethod, setQrInputMethod] = useState<'camera' | 'hardware' | 'manual' | null>(null);
+  const [scannedAssetIdentity, setScannedAssetIdentity] = useState<AssetQrScanResponse | null>(null);
 
   // Camera Scanner State
   const [cameraStatus, setCameraStatus] = useState<
@@ -176,12 +137,12 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
     isStoppingRef.current = false;
   }, []);
 
-  // Cleanup camera scanner on unmount or pass switch
+  // Cleanup camera scanner on unmount or passId route change
   useEffect(() => {
     return () => {
       stopCameraScanner();
     };
-  }, [stopCameraScanner]);
+  }, [passId, stopCameraScanner]);
 
   // Load Gate Pass Data from live backend API
   const fetchPassData = useCallback(async (idToFetch: string) => {
@@ -211,6 +172,7 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
       setBarrierState('locked');
       setBarrierTimer(0);
       setQrValidation(null);
+      setScannedAssetIdentity(null);
       setValidatedQrCode('');
       setQrInput('');
       setQrInputMethod(null);
@@ -386,7 +348,7 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
     // Extract pass ID if activePassId is not set
     let targetPassId = activePassIdRef.current;
     if (!targetPassId) {
-      const passMatch = cleanQr.match(/GP-\d{4}-\d+/i);
+      const passMatch = cleanQr.match(/GP-\d{4}-[A-Z0-9]+/i);
       if (passMatch) {
         targetPassId = passMatch[0].toUpperCase();
         setActivePassId(targetPassId);
@@ -414,6 +376,18 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
         new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
       );
 
+      const isAssetQr =
+        result.resolved_format === 'asset_tag' ||
+        /Asset ID:/i.test(cleanQr) ||
+        /^assetmx:(?!pass:)/i.test(cleanQr);
+      if (isAssetQr && typeof scanAssetQr === 'function') {
+        void scanAssetQr(cleanQr)
+          .then((identity) => setScannedAssetIdentity(identity))
+          .catch(() => setScannedAssetIdentity(null));
+      } else {
+        setScannedAssetIdentity(null);
+      }
+
       if (result.valid) {
         if (targetPassId && result.pass_id && result.pass_id !== targetPassId) {
           setCameraStatus('failed');
@@ -427,7 +401,16 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
           return;
         }
 
-        // Successfully validated
+        // Successfully validated — surface eligibility warnings clearly if pass state/type is ineligible
+        if (result.action_eligible === false) {
+          setValidatedQrCode('');
+          setCameraStatus('failed');
+          const reasonMsg = result.eligibility_reason || `Pass ${result.pass_id} is not eligible for ${targetAction}.`;
+          setCameraError(reasonMsg);
+          triggerToast(reasonMsg, true);
+          return;
+        }
+
         setValidatedQrCode(cleanQr);
         setCameraStatus('success');
 
@@ -586,7 +569,13 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
     setIsSubmittingAction(true);
 
     const isExit = gatePass.status === 'Approved';
-    const isEntry = gatePass.status === 'Active' && gatePass.passType === 'Returnable';
+    const isEntry = gatePass.status === 'Active' && gatePass.passType !== 'Non-Returnable';
+
+    if (gatePass.status === 'Active' && gatePass.passType === 'Non-Returnable') {
+      triggerToast('Non-returnable gate passes cannot undergo inbound entry verification.', true);
+      setIsSubmittingAction(false);
+      return;
+    }
 
     if (!isExit && !isEntry) {
       triggerToast(
@@ -600,18 +589,25 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
     try {
       let updated: GatePassApiRecord;
       const codeToSend = validatedQrCode || qrInput.trim();
+      const checklistPayload = checklist.map((item) => ({
+        key: item.key || `item_${item.id}`,
+        label: item.title,
+        checked: item.checked,
+      }));
 
       if (isExit) {
         updated = await verifyExitGatePass(activePassId, {
           exit_gate: 'Gate-01A',
           exit_notes: remarks.trim() || undefined,
           qr_code: codeToSend,
+          checklist: checklistPayload,
         });
       } else {
         updated = await verifyEntryGatePass(activePassId, {
           entry_gate: 'Gate-01A',
           entry_notes: remarks.trim() || undefined,
           qr_code: codeToSend,
+          checklist: checklistPayload,
         });
       }
 
@@ -716,7 +712,7 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
 
   // Derived UI Manifest Values
   const direction: 'Inward' | 'Outward' =
-    gatePass?.passType === 'Returnable' && gatePass.gateActivity.exitStatus === 'Verified'
+    gatePass?.passType !== 'Non-Returnable' && gatePass?.gateActivity.exitStatus === 'Verified'
       ? 'Inward'
       : 'Outward';
   const directionLabel = direction === 'Inward' ? 'Inbound Intake' : 'Outbound Dispatch';
@@ -900,6 +896,12 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
                   Validated at {qrValidationTimestamp}
                 </span>
               )}
+            </div>
+          )}
+
+          {scannedAssetIdentity && (
+            <div style={{ marginTop: '12px' }}>
+              <AssetQrScanCard data={scannedAssetIdentity} compact />
             </div>
           )}
 
@@ -1550,7 +1552,7 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
                     !qrValidation?.valid ||
                     isSubmittingAction ||
                     (gatePass.status !== 'Approved' &&
-                      !(gatePass.status === 'Active' && gatePass.passType === 'Returnable'))
+                      !(gatePass.status === 'Active' && gatePass.passType !== 'Non-Returnable'))
                   }
                   onClick={handleConfirmBarrierRelease}
                 >
@@ -1563,7 +1565,7 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
                       ? 'Submitting Verification to Backend...'
                       : gatePass.status === 'Approved'
                         ? `Confirm Exit Clearance (Outbound)`
-                        : gatePass.status === 'Active' && gatePass.passType === 'Returnable'
+                        : gatePass.status === 'Active' && gatePass.passType !== 'Non-Returnable'
                           ? `Confirm Entry Clearance (Inward)`
                           : `Pass ${gatePass.status} (Clearance Ineligible)`}
                 </button>
@@ -1893,7 +1895,11 @@ export const GuardGateVerificationPage: React.FC<GuardGateVerificationPageProps>
                       id="amx-gate-qr-input"
                       placeholder="e.g. assetmx:pass:GP-2026-0001 or GP-2026-0001"
                       value={qrInput}
-                      onChange={(e) => setQrInput(e.target.value)}
+                      onChange={(e) => {
+                        setQrInput(e.target.value);
+                        setQrInputMethod('manual');
+                        if (qrValidation) setQrValidation(null);
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') {
                           e.preventDefault();

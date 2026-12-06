@@ -32,7 +32,10 @@ from app.models import (
     User,
     UserRole,
 )
+from app.routers.assets import extract_verification_token
 from app.schemas import (
+    GatePassChecklistItemIn,
+    GatePassChecklistItemOut,
     GatePassCreateRequest,
     GatePassQRValidateRequest,
     GatePassQRValidationOut,
@@ -95,6 +98,17 @@ def _history_id(db: Session) -> str:
 
 
 def _history_response(history: GatePassHistory) -> GatePassHistoryOut:
+    raw_checklist = history.inspection_checklist if isinstance(history.inspection_checklist, list) else []
+    checklist_items = [
+        GatePassChecklistItemOut(
+            key=str(item.get("key") or f"item_{idx + 1}"),
+            label=str(item.get("label") or item.get("title") or ""),
+            checked=bool(item.get("checked")),
+            notes=item.get("notes"),
+        )
+        for idx, item in enumerate(raw_checklist)
+        if isinstance(item, dict)
+    ]
     return GatePassHistoryOut(
         history_id=history.history_id,
         timestamp=history.timestamp,
@@ -102,7 +116,41 @@ def _history_response(history: GatePassHistory) -> GatePassHistoryOut:
         performed_by=history.performed_by,
         note=history.note,
         status_snapshot=history.status_snapshot,
+        checklist=checklist_items,
     )
+
+
+def _validate_and_serialize_checklist(
+    checklist: list[GatePassChecklistItemIn] | None,
+) -> list[dict] | None:
+    if checklist is None:
+        return None
+    if len(checklist) == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Inspection checklist cannot be empty when supplied",
+        )
+    serialized: list[dict] = []
+    for item in checklist:
+        key = item.key.strip()
+        label = item.label.strip()
+        if not key or not label:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Each inspection checklist item must include a non-empty key and label",
+            )
+        if not item.checked:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Incomplete gate inspection checklist: '{label}' must be checked before clearance.",
+            )
+        serialized.append({
+            "key": key,
+            "label": label,
+            "checked": True,
+            "notes": item.notes.strip() if item.notes and item.notes.strip() else None,
+        })
+    return serialized
 
 
 def _qr_data_url(value: str) -> str:
@@ -123,7 +171,7 @@ def _resolve_and_validate_qr(
     Resolves a scanned QR code payload to a legitimate GatePass record.
     Returns: (is_valid, gate_pass, message, is_action_eligible, eligibility_reason, resolved_format)
     """
-    qr_str = (qr_code or "").strip()
+    qr_str = extract_verification_token(qr_code)
     if not qr_str:
         return False, None, "Empty QR code payload", False, "Missing QR data", None
 
@@ -132,6 +180,8 @@ def _resolve_and_validate_qr(
 
     if qr_str.startswith("assetmx:pass:") or qr_str.startswith("assetmx:gate-pass:"):
         extracted_id = qr_str.split(":", 2)[2].strip()
+        if not extracted_id:
+            return False, None, "Invalid QR code: Missing gate pass identifier", False, "Malformed pass QR payload", None
         gp = _find_gate_pass(db, extracted_id)
         resolved_format = "pass_urn"
     elif qr_str.startswith("GP-"):
@@ -141,20 +191,34 @@ def _resolve_and_validate_qr(
         asset = db.scalar(select(Asset).where(Asset.qr_code_value == qr_str))
         if asset is None:
             parts = qr_str.split(":")
-            if len(parts) >= 2:
-                candidate_asset_id = parts[1]
-                asset = db.scalar(select(Asset).where(Asset.asset_id == candidate_asset_id))
+            # Only allow bare assetmx:<asset_id> when no token suffix is supplied;
+            # reject forged 3-part tokens like assetmx:<asset_id>:<invalid_token>.
+            if len(parts) == 2 and parts[1].strip():
+                asset = db.scalar(select(Asset).where(Asset.asset_id == parts[1].strip()))
         if asset is not None:
             resolved_format = "asset_tag"
-            gp_query = select(GatePass).where(
-                or_(
-                    GatePass.asset_or_item.ilike(f"%{asset.asset_id}%"),
-                    GatePass.asset_or_item.ilike(f"%{asset.name}%"),
+            if expected_pass_id and expected_pass_id.strip():
+                expected_gp = _find_gate_pass(db, expected_pass_id.strip())
+                if expected_gp is not None:
+                    item_text = (expected_gp.asset_or_item or "").lower()
+                    if asset.asset_id.lower() not in item_text and asset.name.lower() not in item_text:
+                        return (
+                            False,
+                            expected_gp,
+                            f"Mismatched QR code: Asset '{asset.asset_id}' ({asset.name}) does not match gate pass {expected_gp.pass_id}",
+                            False,
+                            "Mismatched asset QR tag",
+                            resolved_format,
+                        )
+                    gp = expected_gp
+            else:
+                gp_query = select(GatePass).where(
+                    or_(
+                        GatePass.asset_or_item.ilike(f"%{asset.asset_id}%"),
+                        GatePass.asset_or_item.ilike(f"%{asset.name}%"),
+                    )
                 )
-            )
-            if expected_pass_id:
-                gp_query = gp_query.where(GatePass.pass_id == expected_pass_id.strip())
-            gp = db.scalar(gp_query.order_by(GatePass.created_at.desc()).limit(1))
+                gp = db.scalar(gp_query.order_by(GatePass.created_at.desc()).limit(1))
     else:
         gp = _find_gate_pass(db, qr_str)
         resolved_format = "pass_id" if gp else None
@@ -241,7 +305,7 @@ def _serialize_gate_pass(gate_pass: GatePass) -> dict:
     }
 
 
-def _create_history_entry(*, db: Session, gate_pass: GatePass, actor: User, action: str, note: str | None, status_snapshot: str | None = None) -> GatePassHistory:
+def _create_history_entry(*, db: Session, gate_pass: GatePass, actor: User, action: str, note: str | None, status_snapshot: str | None = None, inspection_checklist: list[dict] | None = None) -> GatePassHistory:
     history = GatePassHistory(
         history_id=_history_id(db),
         pass_id=gate_pass.pass_id,
@@ -249,6 +313,7 @@ def _create_history_entry(*, db: Session, gate_pass: GatePass, actor: User, acti
         performed_by=actor.full_name,
         note=note,
         status_snapshot=status_snapshot or gate_pass.status.value,
+        inspection_checklist=inspection_checklist,
     )
     db.add(history)
     return history
@@ -690,10 +755,20 @@ def get_guard_movement_logs(
         date_display = ts.strftime("%b %d, %Y")
         time_display = ts.strftime("%H:%M:%S UTC")
 
-        # Checklist items are NOT individually persisted by the backend.
-        # Do NOT fabricate individual checklist items with verified: true.
-        # Leave checklist empty so UI honestly displays non-persisted status.
-        checklist: list[GuardLogChecklistItemOut] = []
+        # Populate persisted 6-point inspection checklist when recorded on GatePassHistory;
+        # leave empty for legacy/administrative records without persisted checklists.
+        raw_checklist = history.inspection_checklist if isinstance(history.inspection_checklist, list) else []
+        checklist: list[GuardLogChecklistItemOut] = [
+            GuardLogChecklistItemOut(
+                title=str(item.get("label") or item.get("title") or ""),
+                status="Cleared" if item.get("checked") else "Pending",
+                verified=bool(item.get("checked")),
+                key=item.get("key"),
+                notes=item.get("notes"),
+            )
+            for item in raw_checklist
+            if isinstance(item, dict)
+        ]
 
         # Chronological station timeline strictly uses actual recorded history events
         timeline = [
@@ -1143,6 +1218,8 @@ def verify_exit_gate_pass(
                 detail=f"QR validation ineligible: {reason}",
             )
 
+        serialized_checklist = _validate_and_serialize_checklist(body.checklist)
+
         before_state = _serialize_gate_pass(gate_pass)
         gate_pass.status = GatePassStatus.active
         gate_pass.exit_status = "Verified"
@@ -1161,7 +1238,17 @@ def verify_exit_gate_pass(
             action="Exit Verification",
             note=history_note,
             status_snapshot=gate_pass.status.value,
+            inspection_checklist=serialized_checklist,
         )
+        audit_metadata: dict[str, object] = {
+            "pass_id": gate_pass.pass_id,
+            "exit_gate": gate_pass.exit_gate,
+            "exit_officer": gate_pass.exit_officer,
+            "qr_validated": True,
+            "qr_code": qr_str,
+        }
+        if serialized_checklist is not None:
+            audit_metadata["inspection_checklist"] = serialized_checklist
         audit = _create_audit_log(
             db=db,
             gate_pass=gate_pass,
@@ -1169,13 +1256,7 @@ def verify_exit_gate_pass(
             action="gate_pass_exit_verified",
             before_state=before_state,
             after_state=_serialize_gate_pass(gate_pass),
-            metadata={
-                "pass_id": gate_pass.pass_id,
-                "exit_gate": gate_pass.exit_gate,
-                "exit_officer": gate_pass.exit_officer,
-                "qr_validated": True,
-                "qr_code": qr_str,
-            },
+            metadata=audit_metadata,
         )
         db.add(audit)
         db.commit()
@@ -1234,6 +1315,8 @@ def verify_entry_gate_pass(
                 detail=f"QR validation ineligible: {reason}",
             )
 
+        serialized_checklist = _validate_and_serialize_checklist(body.checklist)
+
         before_state = _serialize_gate_pass(gate_pass)
         gate_pass.status = GatePassStatus.completed
         gate_pass.entry_status = "Verified"
@@ -1252,7 +1335,17 @@ def verify_entry_gate_pass(
             action="Entry Verification",
             note=history_note,
             status_snapshot=gate_pass.status.value,
+            inspection_checklist=serialized_checklist,
         )
+        entry_audit_metadata: dict[str, object] = {
+            "pass_id": gate_pass.pass_id,
+            "entry_gate": gate_pass.entry_gate,
+            "entry_officer": gate_pass.entry_officer,
+            "qr_validated": True,
+            "qr_code": qr_str,
+        }
+        if serialized_checklist is not None:
+            entry_audit_metadata["inspection_checklist"] = serialized_checklist
         audit = _create_audit_log(
             db=db,
             gate_pass=gate_pass,
@@ -1260,13 +1353,7 @@ def verify_entry_gate_pass(
             action="gate_pass_entry_verified",
             before_state=before_state,
             after_state=_serialize_gate_pass(gate_pass),
-            metadata={
-                "pass_id": gate_pass.pass_id,
-                "entry_gate": gate_pass.entry_gate,
-                "entry_officer": gate_pass.entry_officer,
-                "qr_validated": True,
-                "qr_code": qr_str,
-            },
+            metadata=entry_audit_metadata,
         )
         db.add(audit)
         db.commit()

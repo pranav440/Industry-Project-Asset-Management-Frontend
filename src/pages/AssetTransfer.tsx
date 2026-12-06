@@ -16,6 +16,8 @@ interface AssetTransferPageProps {
 interface TransferFormState {
   destinationLocation: string;
   newCustodian: string;
+  toCustodianId: string;
+  toCustodianDesignation: string;
   transferReason: string;
   qrCode: string;
 }
@@ -45,6 +47,8 @@ export const AssetTransferPage: React.FC<AssetTransferPageProps> = ({
   const [formData, setFormData] = useState<TransferFormState>({
     destinationLocation: '',
     newCustodian: '',
+    toCustodianId: '',
+    toCustodianDesignation: '',
     transferReason: '',
     qrCode: '',
   });
@@ -235,6 +239,12 @@ export const AssetTransferPage: React.FC<AssetTransferPageProps> = ({
       const response = await initiateTransfer(assetId, {
         destination_location: formData.destinationLocation.trim(),
         new_custodian: formData.newCustodian.trim(),
+        ...(formData.toCustodianId.trim()
+          ? { to_custodian_id: formData.toCustodianId.trim() }
+          : {}),
+        ...(formData.toCustodianDesignation.trim()
+          ? { to_custodian_designation: formData.toCustodianDesignation.trim() }
+          : {}),
         qr_code: formData.qrCode.trim(),
         ...(formData.transferReason.trim() ? { transfer_reason: formData.transferReason.trim() } : {}),
       });
@@ -248,6 +258,12 @@ export const AssetTransferPage: React.FC<AssetTransferPageProps> = ({
               assignedLocation: response.asset.location,
               assignedCustodianDepartment: response.asset.custodian,
               assignedCustodianName: response.asset.custodian,
+              custodianId: response.asset.custodian_id ?? current.custodianId,
+              custodianDesignation:
+                response.asset.custodian_designation ?? current.custodianDesignation,
+              qrCodeDataUrl: response.asset.qr_code_data_url || current.qrCodeDataUrl,
+              qrCodeValue: response.asset.qr_code_value || current.qrCodeValue,
+              qrPayloadText: response.asset.qr_payload_text ?? current.qrPayloadText,
               custody: {
                 ...current.custody,
                 assignedCustodian: response.asset.custodian,
@@ -896,6 +912,36 @@ export const AssetTransferPage: React.FC<AssetTransferPageProps> = ({
                   {errors.newCustodian && (
                     <span className="amx-transfer-field-error">{errors.newCustodian}</span>
                   )}
+                </div>
+
+                <div className="amx-transfer-form-group">
+                  <label className="amx-transfer-label" htmlFor="toCustodianIdInput">
+                    Assigned Person ID (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    id="toCustodianIdInput"
+                    className="amx-transfer-input"
+                    placeholder="e.g., EMP002"
+                    value={formData.toCustodianId}
+                    onChange={(e) => handleInputChange('toCustodianId', e.target.value)}
+                    disabled={isTransferBlocked}
+                  />
+                </div>
+
+                <div className="amx-transfer-form-group">
+                  <label className="amx-transfer-label" htmlFor="toCustodianDesignationInput">
+                    Assigned Person Designation (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    id="toCustodianDesignationInput"
+                    className="amx-transfer-input"
+                    placeholder="e.g., Engineering Lead"
+                    value={formData.toCustodianDesignation}
+                    onChange={(e) => handleInputChange('toCustodianDesignation', e.target.value)}
+                    disabled={isTransferBlocked}
+                  />
                 </div>
 
                 <div className="amx-transfer-form-group" style={{ gridColumn: 'span 2' }}>

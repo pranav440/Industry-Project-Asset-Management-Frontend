@@ -52,6 +52,7 @@ class User(Base):
     employee_id: Mapped[str] = mapped_column(String(64))
     password_hash: Mapped[str] = mapped_column(String(72))
     role: Mapped[UserRole] = mapped_column(Enum(UserRole, native_enum=False, length=32))
+    designation: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
     department: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"), nullable=True, default=None)
     is_active: Mapped[bool] = mapped_column(default=True)
@@ -261,6 +262,7 @@ class GatePassHistory(Base):
     performed_by: Mapped[str] = mapped_column(String(160))
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     status_snapshot: Mapped[str] = mapped_column(String(64))
+    inspection_checklist: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
 
 
 class AssetStatus(str, enum.Enum):
@@ -289,6 +291,8 @@ class Asset(Base):
     serial_number: Mapped[str | None] = mapped_column(String(120), nullable=True)
     location: Mapped[str] = mapped_column(String(255))
     custodian: Mapped[str] = mapped_column(String(255))
+    custodian_id: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    custodian_designation: Mapped[str | None] = mapped_column(String(120), nullable=True, default=None)
     purchase_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     vendor_name: Mapped[str] = mapped_column(String(255))
     total_cost: Mapped[str] = mapped_column(String(64))

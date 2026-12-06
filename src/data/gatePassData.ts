@@ -27,6 +27,13 @@ export interface EscalationRecord {
   escalatedBy?: string;
 }
 
+export interface GatePassChecklistItem {
+  key: string;
+  label: string;
+  checked: boolean;
+  notes?: string | null;
+}
+
 export interface GatePassHistoryEntry {
   id: string;
   timestamp: string;
@@ -34,6 +41,7 @@ export interface GatePassHistoryEntry {
   performedBy: string;
   note?: string;
   statusSnapshot?: GatePassStatus;
+  checklist?: GatePassChecklistItem[];
 }
 
 export interface GatePassItemData {

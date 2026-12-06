@@ -2,6 +2,7 @@ import base64
 import csv
 import decimal
 import io
+import json
 import re
 import uuid
 from datetime import date as dt_date, datetime, time
@@ -35,6 +36,8 @@ from app.schemas import (
     AssetListResponse,
     AssetMovementOut,
     AssetOut,
+    AssetQrScanRequest,
+    AssetQrScanResponse,
     AssetTransferOut,
     AssetTransferRequest,
     AssetUpdate,
@@ -64,6 +67,100 @@ def _qr_data_url(value: str) -> str:
     image.save(buffer, format="PNG")
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
     return f"data:image/png;base64,{encoded}"
+
+
+def _build_asset_qr_text(asset: Asset) -> str:
+    person_id = (asset.custodian_id or "").strip() or "Unassigned"
+    person_name = (asset.custodian or "").strip() or "Unassigned"
+    designation = (asset.custodian_designation or "").strip()
+    person_line = f"{person_name} — {designation}" if designation else person_name
+    return (
+        f"Asset ID: {asset.asset_id}\n"
+        f"Assigned Person ID: {person_id}\n"
+        f"Asset Name: {asset.name}\n"
+        f"Assigned Person: {person_line}\n"
+        f"Assigned Location: {asset.location}\n"
+        f"Verification Token: {asset.qr_code_value}"
+    )
+
+
+def extract_verification_token(raw_qr: str | None) -> str:
+    """Extract raw verification token from raw URN, JSON payload, or multi-line QR sticker text."""
+    text = (raw_qr or "").strip()
+    if not text:
+        return ""
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                for key in ("qr_code_value", "verification_token", "token", "qr_code"):
+                    val = parsed.get(key)
+                    if isinstance(val, str) and val.strip():
+                        return val.strip()
+        except Exception:
+            pass
+    for line in text.splitlines():
+        stripped = line.strip()
+        lower = stripped.lower()
+        if lower.startswith("verification token:"):
+            token = stripped.split(":", 1)[1].strip()
+            if token:
+                return token
+    return text
+
+
+def _parse_embedded_qr_fields(raw_qr: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for line in (raw_qr or "").splitlines():
+        if ":" not in line:
+            continue
+        k, v = line.split(":", 1)
+        key = k.strip().lower()
+        val = v.strip()
+        if key in {"asset id", "assigned person id", "asset name", "assigned person", "assigned location"}:
+            fields[key] = val
+    return fields
+
+
+def _resolve_custodian_details(
+    db: Session,
+    *,
+    custodian: str | None,
+    custodian_id: str | None,
+    custodian_designation: str | None,
+) -> tuple[str, str | None, str | None]:
+    c_name = custodian.strip() if custodian and custodian.strip() else ""
+    c_id = custodian_id.strip() if custodian_id and custodian_id.strip() else None
+    c_desig = custodian_designation.strip() if custodian_designation and custodian_designation.strip() else None
+
+    matched_user: User | None = None
+    if c_id:
+        matched_user = db.scalar(select(User).where(func.lower(User.employee_id) == c_id.lower()))
+    if matched_user is None and c_name:
+        matched_user = db.scalar(
+            select(User).where(
+                or_(
+                    func.lower(User.full_name) == c_name.lower(),
+                    func.lower(User.employee_id) == c_name.lower(),
+                )
+            )
+        )
+        if matched_user is None:
+            m = re.search(r"\(([A-Za-z0-9_-]+)\)", c_name)
+            if m:
+                matched_user = db.scalar(
+                    select(User).where(func.lower(User.employee_id) == m.group(1).lower())
+                )
+
+    if matched_user is not None:
+        if not c_name or c_name.lower() == "unassigned":
+            c_name = matched_user.full_name
+        if not c_id:
+            c_id = matched_user.employee_id
+        if not c_desig and getattr(matched_user, "designation", None):
+            c_desig = matched_user.designation
+
+    return c_name or "Unassigned", c_id, c_desig
 
 
 def _to_datetime(value):
@@ -178,6 +275,10 @@ def _to_response_with_history(
         location=asset.location,
         custodian=asset.custodian,
         custodianName=asset.custodian,
+        custodian_id=asset.custodian_id,
+        custodianId=asset.custodian_id,
+        custodian_designation=asset.custodian_designation,
+        custodianDesignation=asset.custodian_designation,
         purchase_date=asset.purchase_date.date(),
         vendor_name=asset.vendor_name,
         total_cost=asset.total_cost,
@@ -191,6 +292,7 @@ def _to_response_with_history(
         documents=asset.documents,
         qr_code_value=asset.qr_code_value,
         qr_code_data_url=asset.qr_code_data_url,
+        qr_payload_text=_build_asset_qr_text(asset),
         icon=icon_name,
         category_key=cat_key,
         categoryKey=cat_key,
@@ -229,7 +331,10 @@ def _asset_history(db: Session, asset: Asset) -> tuple[list[AssetMovement], list
     return movements, audits, maintenance
 
 
-def _is_custodian_match(custodian: str | None, user: User) -> bool:
+def _is_custodian_match(custodian: str | None, user: User, custodian_id: str | None = None) -> bool:
+    emp_id = (user.employee_id or "").strip().lower()
+    if custodian_id and emp_id and custodian_id.strip().lower() == emp_id:
+        return True
     if not custodian:
         return False
     c_raw = custodian.strip()
@@ -238,7 +343,6 @@ def _is_custodian_match(custodian: str | None, user: User) -> bool:
         return False
 
     name = (user.full_name or "").strip().lower()
-    emp_id = (user.employee_id or "").strip().lower()
 
     if name:
         if name == c_lower:
@@ -260,7 +364,7 @@ def _is_custodian_match(custodian: str | None, user: User) -> bool:
 def _check_asset_access(asset: Asset, user: User) -> None:
     if user.role in (UserRole.admin, UserRole.superadmin):
         return
-    if _is_custodian_match(asset.custodian, user):
+    if _is_custodian_match(asset.custodian, user, asset.custodian_id):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -343,12 +447,13 @@ def list_my_assets(
     if emp_id:
         or_conds.append(func.trim(func.lower(Asset.custodian)) == emp_id.lower())
         or_conds.append(Asset.custodian.ilike(f"%{emp_id}%"))
+        or_conds.append(func.trim(func.lower(Asset.custodian_id)) == emp_id.lower())
 
     if not or_conds:
         return AssetListResponse(items=[], page=page, page_size=page_size, total=0, total_pages=0)
 
     query = select(Asset).where(
-        Asset.custodian.isnot(None),
+        or_(Asset.custodian.isnot(None), Asset.custodian_id.isnot(None)),
         or_(*or_conds),
     )
 
@@ -410,7 +515,7 @@ def list_my_assets(
     seen_ids = set()
     filtered_items = []
     for asset in all_candidates:
-        if asset.id not in seen_ids and _is_custodian_match(asset.custodian, current_user):
+        if asset.id not in seen_ids and _is_custodian_match(asset.custodian, current_user, asset.custodian_id):
             seen_ids.add(asset.id)
             filtered_items.append(asset)
 
@@ -436,6 +541,101 @@ def list_my_assets(
     )
 
 
+@router.post("/scan-qr", response_model=AssetQrScanResponse)
+def scan_asset_qr(
+    body: AssetQrScanRequest,
+    _current_user: User = Depends(require_authenticated_user),
+    db: Session = Depends(get_db),
+) -> AssetQrScanResponse:
+    raw_qr = body.qr_code.strip()
+    token = extract_verification_token(raw_qr)
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="QR verification failed: empty QR payload",
+        )
+
+    asset = db.scalar(select(Asset).where(Asset.qr_code_value == token))
+    if asset is None:
+        if token.startswith("assetmx:"):
+            parts = token.split(":")
+            candidate_id = parts[1].strip() if len(parts) >= 2 else ""
+            if len(parts) >= 3:
+                existing_by_id = db.scalar(select(Asset).where(Asset.asset_id == candidate_id)) if candidate_id else None
+                if existing_by_id is not None:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="QR verification failed: invalid or forged verification token",
+                    )
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Asset not found for scanned QR code",
+                )
+            if len(parts) == 2 and candidate_id:
+                asset = db.scalar(select(Asset).where(Asset.asset_id == candidate_id))
+        else:
+            asset = db.scalar(select(Asset).where(Asset.asset_id == token))
+
+    if asset is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Asset not found for scanned QR code",
+        )
+
+    person_id = (asset.custodian_id or "").strip() or "Unassigned"
+    person_name = (asset.custodian or "").strip() or "Unassigned"
+    designation = (asset.custodian_designation or "").strip()
+    person_display = f"{person_name} ({designation})" if designation else person_name
+
+    # Resolve department from custodian's User record if linked
+    department: str | None = None
+    if asset.custodian_id:
+        u = db.scalar(select(User).where(func.lower(User.employee_id) == asset.custodian_id.lower()))
+        if u is not None:
+            department = u.department
+    if department is None and asset.custodian:
+        u = db.scalar(select(User).where(func.lower(User.full_name) == asset.custodian.lower()))
+        if u is not None:
+            department = u.department
+
+    embedded = _parse_embedded_qr_fields(raw_qr)
+    stale_label = False
+    if embedded:
+        if "asset id" in embedded and embedded["asset id"] != asset.asset_id:
+            stale_label = True
+        if "assigned person id" in embedded and embedded["assigned person id"] != person_id:
+            stale_label = True
+        if "asset name" in embedded and embedded["asset name"] != asset.name:
+            stale_label = True
+        if "assigned location" in embedded and embedded["assigned location"] != asset.location:
+            stale_label = True
+        if "assigned person" in embedded:
+            expected_person_line = f"{person_name} — {designation}" if designation else person_name
+            if embedded["assigned person"] not in {expected_person_line, person_name, person_display}:
+                stale_label = True
+
+    return AssetQrScanResponse(
+        valid=True,
+        stale_label=stale_label,
+        message=(
+            "QR verified; printed label differs from current live assignment."
+            if stale_label
+            else "Asset QR verified against live registry."
+        ),
+        asset_id=asset.asset_id,
+        assigned_person_id=person_id,
+        asset_name=asset.name,
+        assigned_person_name=person_name,
+        assigned_designation=designation,
+        assigned_person_display=person_display,
+        assigned_location=asset.location,
+        department=department,
+        category=asset.category,
+        status=asset.status.value,
+        qr_code_value=asset.qr_code_value,
+    )
+
+
 @router.get("/{asset_id}", response_model=AssetOut)
 def get_asset(
     asset_id: str,
@@ -454,6 +654,12 @@ def get_asset(
 def create_asset(body: AssetCreate, _admin: User = Depends(require_admin), db: Session = Depends(get_db)) -> AssetOut:
     asset_id = _asset_id(db)
     qr_value = f"assetmx:{asset_id}:{uuid.uuid4().hex}"
+    resolved_custodian, resolved_custodian_id, resolved_designation = _resolve_custodian_details(
+        db,
+        custodian=body.custodian,
+        custodian_id=body.custodian_id,
+        custodian_designation=body.custodian_designation,
+    )
     asset = Asset(
         asset_id=asset_id,
         name=body.name.strip(),
@@ -461,7 +667,9 @@ def create_asset(body: AssetCreate, _admin: User = Depends(require_admin), db: S
         specification=body.specification.strip() if body.specification else None,
         serial_number=body.serial_number.strip() if body.serial_number else None,
         location=body.location.strip(),
-        custodian=body.custodian.strip(),
+        custodian=resolved_custodian,
+        custodian_id=resolved_custodian_id,
+        custodian_designation=resolved_designation,
         purchase_date=_to_datetime(body.purchase_date),
         vendor_name=body.vendor_name.strip(),
         total_cost=body.total_cost.strip(),
@@ -471,8 +679,9 @@ def create_asset(body: AssetCreate, _admin: User = Depends(require_admin), db: S
         allocation_date=_to_datetime(body.allocation_date),
         documents=body.documents,
         qr_code_value=qr_value,
-        qr_code_data_url=_qr_data_url(qr_value),
+        qr_code_data_url="",
     )
+    asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(asset))
     db.add(asset)
     db.commit()
     db.refresh(asset)
@@ -564,6 +773,14 @@ async def bulk_upload_assets(
 
         specification = _get_val(row, "specification", "spec", "specs", "subcategory", "description")
         serial_number = _get_val(row, "serial_number", "serial_no", "serial", "sn")
+        raw_custodian_id = _get_val(row, "custodian_id", "assigned_person_id", "person_id", "employee_id")
+        raw_designation = _get_val(row, "custodian_designation", "designation", "assigned_designation", "role")
+        resolved_custodian, resolved_custodian_id, resolved_designation = _resolve_custodian_details(
+            db,
+            custodian=custodian,
+            custodian_id=raw_custodian_id,
+            custodian_designation=raw_designation,
+        )
         vendor_name = _get_val(row, "vendor_name", "vendor", "supplier") or "Direct Vendor"
         total_cost = _get_val(row, "total_cost", "cost", "price", "amount") or "0.00"
         warranty_period = _get_val(row, "warranty_period", "warranty", "warranty_end") or "12 Months"
@@ -589,7 +806,6 @@ async def bulk_upload_assets(
 
         asset_id = _asset_id(db)
         qr_value = f"assetmx:{asset_id}:{uuid.uuid4().hex}"
-        qr_data_url = _qr_data_url(qr_value)
 
         new_asset = Asset(
             asset_id=asset_id,
@@ -598,7 +814,9 @@ async def bulk_upload_assets(
             specification=specification,
             serial_number=serial_number,
             location=location,
-            custodian=custodian,
+            custodian=resolved_custodian,
+            custodian_id=resolved_custodian_id,
+            custodian_designation=resolved_designation,
             purchase_date=parsed_pdate,
             vendor_name=vendor_name,
             total_cost=total_cost,
@@ -608,8 +826,9 @@ async def bulk_upload_assets(
             allocation_date=parsed_pdate,
             status=AssetStatus.active,
             qr_code_value=qr_value,
-            qr_code_data_url=qr_data_url,
+            qr_code_data_url="",
         )
+        new_asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(new_asset))
         db.add(new_asset)
         created_assets.append(new_asset)
 
@@ -645,14 +864,35 @@ def update_asset(
     asset = db.scalar(select(Asset).where(Asset.asset_id == asset_id))
     if asset is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
-    for field, value in body.model_dump(exclude_unset=True).items():
+    updates = body.model_dump(exclude_unset=True)
+    qr_fields = {"name", "location", "custodian", "custodian_id", "custodian_designation"}
+    refresh_qr = any(field in updates for field in qr_fields)
+
+    for field, value in updates.items():
         if field in {"purchase_date", "allocation_date"}:
             value = _to_datetime(value)
-        if field == "status":
+        elif field == "status":
             value = AssetStatus(value)
-        if isinstance(value, str) and field not in {"status"}:
+        elif isinstance(value, str):
             value = value.strip()
+            if field in {"custodian_id", "custodian_designation"} and not value:
+                value = None
         setattr(asset, field, value)
+
+    if any(field in updates for field in {"custodian", "custodian_id", "custodian_designation"}):
+        resolved_custodian, resolved_id, resolved_desig = _resolve_custodian_details(
+            db,
+            custodian=asset.custodian,
+            custodian_id=asset.custodian_id,
+            custodian_designation=asset.custodian_designation,
+        )
+        asset.custodian = resolved_custodian
+        asset.custodian_id = resolved_id
+        asset.custodian_designation = resolved_desig
+
+    if refresh_qr:
+        asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(asset))
+
     db.commit()
     db.refresh(asset)
     movements, audits, maintenance = _asset_history(db, asset)
@@ -673,7 +913,7 @@ def initiate_transfer(
     if not new_custodian:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="New custodian is required")
 
-    qr_str = (body.qr_code or "").strip()
+    qr_str = extract_verification_token(body.qr_code)
     if not qr_str:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -694,10 +934,6 @@ def initiate_transfer(
         is_valid_qr = True
     elif qr_str == asset.asset_id:
         is_valid_qr = True
-    elif qr_str.startswith("assetmx:"):
-        parts = qr_str.split(":")
-        if len(parts) >= 2 and parts[1] == asset.asset_id:
-            is_valid_qr = True
 
     if not is_valid_qr:
         raise HTTPException(
@@ -719,6 +955,12 @@ def initiate_transfer(
         "location": asset.location,
         "custodian": asset.custodian,
     }
+    resolved_to_custodian, resolved_to_id, resolved_to_desig = _resolve_custodian_details(
+        db,
+        custodian=new_custodian,
+        custodian_id=body.to_custodian_id,
+        custodian_designation=body.to_custodian_designation,
+    )
     movement_id = f"TRF-{uuid.uuid4().hex[:12].upper()}"
     movement = AssetMovement(
         asset_id=asset.id,
@@ -726,12 +968,13 @@ def initiate_transfer(
         from_location=asset.location,
         to_location=destination,
         from_custodian=asset.custodian,
-        to_custodian=new_custodian,
+        to_custodian=resolved_to_custodian,
         reason=body.transfer_reason.strip() if body.transfer_reason else None,
         status=AssetMovementStatus.in_transit,
         initiated_by_user_id=admin.id,
     )
     asset.status = AssetStatus.in_transit
+    asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(asset))
     audit = AuditLog(
         action="Asset transfer initiated",
         asset_id=asset.id,
@@ -742,7 +985,9 @@ def initiate_transfer(
         movement_id=movement_id,
         metadata_json={
             "destination_location": destination,
-            "new_custodian": new_custodian,
+            "new_custodian": resolved_to_custodian,
+            "to_custodian_id": resolved_to_id,
+            "to_custodian_designation": resolved_to_desig,
             "qr_validated": True,
             "qr_code": qr_str,
         },

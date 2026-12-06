@@ -6,6 +6,8 @@ export interface NewAssetPayload {
   specification?: string;
   location: string;
   custodian: string;
+  custodianId?: string;
+  custodianDesignation?: string;
   purchaseDate: string;
   vendorName: string;
   totalCost: string;
@@ -51,6 +53,8 @@ export interface AssetRecord {
   serial_number: string | null;
   location: string;
   custodian: string;
+  custodian_id?: string | null;
+  custodian_designation?: string | null;
   purchase_date: string;
   vendor_name: string;
   total_cost: string;
@@ -61,6 +65,7 @@ export interface AssetRecord {
   documents: Record<string, unknown> | null;
   qr_code_value: string;
   qr_code_data_url: string;
+  qr_payload_text?: string | null;
   movement_history: AssetMovementRecord[];
   maintenance_history: MaintenanceHistoryApiRecord[];
   audit_history: AuditLogApiRecord[];
@@ -384,8 +389,27 @@ export function issueConsumable(consumableId: string, payload: {
 export interface AssetTransferPayload {
   destination_location: string;
   new_custodian: string;
+  to_custodian_id?: string | null;
+  to_custodian_designation?: string | null;
   transfer_reason?: string | null;
   qr_code: string;
+}
+
+export interface AssetQrScanResponse {
+  valid: boolean;
+  stale_label: boolean;
+  message: string;
+  asset_id: string;
+  assigned_person_id: string;
+  asset_name: string;
+  assigned_person_name: string;
+  assigned_designation: string;
+  assigned_person_display: string;
+  assigned_location: string;
+  department: string | null;
+  category: string | null;
+  status: string;
+  qr_code_value: string;
 }
 
 export function initiateTransfer(
@@ -429,6 +453,10 @@ export function registerNewAsset(payload: NewAssetPayload): Promise<AssetRecord>
       specification: payload.specification,
       location: payload.location,
       custodian: payload.custodian,
+      ...(payload.custodianId !== undefined ? { custodian_id: payload.custodianId } : {}),
+      ...(payload.custodianDesignation !== undefined
+        ? { custodian_designation: payload.custodianDesignation }
+        : {}),
       purchase_date: payload.purchaseDate,
       vendor_name: payload.vendorName,
       total_cost: payload.totalCost,
@@ -436,6 +464,13 @@ export function registerNewAsset(payload: NewAssetPayload): Promise<AssetRecord>
       invoice_reference: payload.invoiceReference,
       documents: payload.documents,
     }),
+  });
+}
+
+export function scanAssetQr(qrCode: string): Promise<AssetQrScanResponse> {
+  return request<AssetQrScanResponse>('/api/assets/scan-qr', {
+    method: 'POST',
+    body: JSON.stringify({ qr_code: qrCode }),
   });
 }
 
@@ -460,6 +495,10 @@ export function updateAsset(
   if (payload.serial_number !== undefined) normalizedPayload.serial_number = payload.serial_number;
   if (payload.location !== undefined) normalizedPayload.location = payload.location;
   if (payload.custodian !== undefined) normalizedPayload.custodian = payload.custodian;
+  if (payload.custodianId !== undefined) normalizedPayload.custodian_id = payload.custodianId;
+  if (payload.custodianDesignation !== undefined) {
+    normalizedPayload.custodian_designation = payload.custodianDesignation;
+  }
   if (payload.purchaseDate !== undefined) normalizedPayload.purchase_date = payload.purchaseDate;
   if (payload.vendorName !== undefined) normalizedPayload.vendor_name = payload.vendorName;
   if (payload.totalCost !== undefined) normalizedPayload.total_cost = payload.totalCost;

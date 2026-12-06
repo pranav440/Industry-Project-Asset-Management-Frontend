@@ -155,6 +155,7 @@ def create_user(
         email=email,
         employee_id=emp_id,
         role=UserRole(body.role),
+        designation=body.designation.strip() if body.designation and body.designation.strip() else None,
         department=body.department.strip() if body.department else None,
         department_id=dept_id,
         password_hash=hash_password(body.password),
@@ -208,6 +209,8 @@ def update_user(
         user.email = email
     if body.role is not None:
         user.role = UserRole(body.role)
+    if body.designation is not None:
+        user.designation = body.designation.strip() or None
     if body.department is not None:
         user.department = body.department.strip()
         dept = db.scalar(select(Department).where(Department.name == user.department))

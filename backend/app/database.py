@@ -131,6 +131,43 @@ def ensure_maintenance_and_admin_schema() -> None:
             model_cls.__table__.create(bind=engine, checkfirst=True)
 
 
+def ensure_gate_pass_checklist_schema() -> None:
+    """Add additive nullable inspection_checklist column to gate_pass_history on MySQL."""
+    if engine.dialect.name != "mysql":
+        return
+    inspector = inspect(engine)
+    if "gate_pass_history" not in inspector.get_table_names():
+        return
+    columns = {column["name"] for column in inspector.get_columns("gate_pass_history")}
+    if "inspection_checklist" not in columns:
+        with engine.begin() as connection:
+            connection.execute(text("ALTER TABLE gate_pass_history ADD COLUMN inspection_checklist JSON NULL"))
+
+
+def ensure_asset_custodian_qr_schema() -> None:
+    """Idempotently add users.designation, assets.custodian_id, and assets.custodian_designation on MySQL."""
+    if engine.dialect.name != "mysql":
+        return
+    schema_name = engine.url.database
+    with engine.begin() as connection:
+        def _col_exists(table_name: str, column_name: str) -> bool:
+            res = connection.execute(
+                text(
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS "
+                    "WHERE TABLE_SCHEMA = :schema AND TABLE_NAME = :table AND COLUMN_NAME = :column"
+                ),
+                {"schema": schema_name, "table": table_name, "column": column_name},
+            ).scalar()
+            return bool(res)
+
+        if not _col_exists("users", "designation"):
+            connection.execute(text("ALTER TABLE users ADD COLUMN designation VARCHAR(120) NULL"))
+        if not _col_exists("assets", "custodian_id"):
+            connection.execute(text("ALTER TABLE assets ADD COLUMN custodian_id VARCHAR(64) NULL"))
+        if not _col_exists("assets", "custodian_designation"):
+            connection.execute(text("ALTER TABLE assets ADD COLUMN custodian_designation VARCHAR(120) NULL"))
+
+
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 

@@ -516,3 +516,231 @@ def test_asset_transfer_mandatory_qr_validation_flow():
         audit = audits[0]
         assert audit.metadata_json["qr_validated"] is True
         assert audit.metadata_json["qr_code"] == "assetmx:AST-TRF-001:securehash77"
+
+
+def _sample_six_point_checklist(all_checked: bool = True) -> list[dict]:
+    items = [
+        {"key": "qr_authenticated", "label": "Server-Side Gate Pass QR Authenticated", "checked": True},
+        {"key": "transporter_id_verified", "label": "Transporter ID & Driver Clearance Verified", "checked": True},
+        {"key": "serial_tags_inspected", "label": "Physical Serial Numbers & Tags Inspected", "checked": True},
+        {"key": "tamper_seals_intact", "label": "Cargo Tamper Seals Intact", "checked": True},
+        {"key": "vehicle_plate_logged", "label": "Vehicle Registration & Plate Logged", "checked": True},
+        {"key": "safety_hazmat_cleared", "label": "Safety & Hazardous Materials Check", "checked": all_checked},
+    ]
+    return items
+
+
+def test_qr_validation_rejects_forged_asset_token_and_cross_pass_asset():
+    app, session_factory, users = make_test_environment()
+    guard = users["guard"]
+    app.dependency_overrides[get_current_user] = lambda: guard
+    client = TestClient(app)
+
+    with session_factory() as db:
+        asset = Asset(
+            asset_id="AST-QR-200",
+            name="Thermal Imaging Camera",
+            category="Security",
+            location="HQ",
+            custodian="Elena Vance",
+            status=AssetStatus.active,
+            purchase_date=datetime.now(),
+            vendor_name="Flir",
+            total_cost="4000",
+            warranty_period="2 Years",
+            invoice_reference="INV-200",
+            qr_code_value="assetmx:AST-QR-200:realsecret99",
+            qr_code_data_url="data:image/png;base64,mock",
+        )
+        gp_other = GatePass(
+            pass_id="GP-QR-OTHER-200",
+            pass_type=GatePassType.returnable,
+            request_date=date.today(),
+            status=GatePassStatus.approved,
+            requester_name="Elena",
+            department="Ops",
+            asset_or_item="Dell Latitude Laptop",
+            quantity=1,
+            destination="Branch B",
+            purpose="Field deployment",
+        )
+        db.add_all([asset, gp_other])
+        db.commit()
+
+    # Forged token segment must not fall back to asset_id lookup
+    forged_resp = client.post(
+        "/api/gate-passes/validate-qr",
+        json={"qr_code": "assetmx:AST-QR-200:forgedtoken", "target_action": "exit"},
+    )
+    assert forged_resp.status_code == 200
+    assert forged_resp.json()["valid"] is False
+
+    # Valid asset QR presented against a different gate pass must report mismatch
+    mismatch_resp = client.post(
+        "/api/gate-passes/validate-qr",
+        json={
+            "qr_code": "assetmx:AST-QR-200:realsecret99",
+            "expected_pass_id": "GP-QR-OTHER-200",
+            "target_action": "exit",
+        },
+    )
+    assert mismatch_resp.status_code == 200
+    assert mismatch_resp.json()["valid"] is False
+    assert "Mismatched QR code" in mismatch_resp.json()["message"]
+
+
+def test_asset_transfer_rejects_forged_token_segment():
+    app, session_factory, users = make_test_environment()
+    app.include_router(assets_router)
+    admin = users["admin"]
+    app.dependency_overrides[get_current_user] = lambda: admin
+    client = TestClient(app)
+
+    with session_factory() as db:
+        db.add(
+            Asset(
+                asset_id="AST-TRF-002",
+                name="Oscilloscope",
+                category="Lab",
+                location="Lab 1",
+                custodian="Bob",
+                status=AssetStatus.active,
+                purchase_date=datetime.now(),
+                vendor_name="Tek",
+                total_cost="3000",
+                warranty_period="1 Year",
+                qr_code_value="assetmx:AST-TRF-002:realhash123",
+                qr_code_data_url="data:image/png;base64,mock",
+            )
+        )
+        db.commit()
+
+    resp = client.post(
+        "/api/assets/AST-TRF-002/transfer",
+        json={
+            "destination_location": "Lab 2",
+            "new_custodian": "Alice",
+            "qr_code": "assetmx:AST-TRF-002:forgedhash",
+        },
+    )
+    assert resp.status_code == 400
+    assert "QR validation failed" in resp.json()["detail"]
+
+
+def test_exit_and_entry_verification_persist_six_point_checklist_and_reject_incomplete():
+    app, session_factory, users = make_test_environment()
+    guard = users["guard"]
+    app.dependency_overrides[get_current_user] = lambda: guard
+    client = TestClient(app)
+
+    with session_factory() as db:
+        db.add_all([
+            GatePass(
+                pass_id="GP-CHK-001",
+                pass_type=GatePassType.returnable,
+                request_date=date.today(),
+                status=GatePassStatus.approved,
+                requester_name="Elena",
+                department="Ops",
+                asset_or_item="Calibration Kit",
+                quantity=1,
+                destination="Site Alpha",
+                purpose="Calibration",
+            ),
+            GatePass(
+                pass_id="GP-CHK-NONRET",
+                pass_type=GatePassType.non_returnable,
+                request_date=date.today(),
+                status=GatePassStatus.active,
+                requester_name="Elena",
+                department="Ops",
+                asset_or_item="Disposed Server Rack",
+                quantity=1,
+                destination="Recycling Vendor",
+                purpose="Disposal",
+                exit_status="Verified",
+            ),
+        ])
+        db.commit()
+
+    # 1. Incomplete checklist (one unchecked item) -> 400 Bad Request, state unchanged
+    incomplete_resp = client.post(
+        "/api/gate-passes/GP-CHK-001/exit-verification",
+        json={
+            "exit_gate": "Gate-01A",
+            "exit_notes": "Attempt incomplete",
+            "qr_code": "assetmx:pass:GP-CHK-001",
+            "checklist": _sample_six_point_checklist(all_checked=False),
+        },
+    )
+    assert incomplete_resp.status_code == 400
+    assert "Incomplete gate inspection checklist" in incomplete_resp.json()["detail"]
+
+    # Empty checklist -> 400 Bad Request
+    empty_resp = client.post(
+        "/api/gate-passes/GP-CHK-001/exit-verification",
+        json={
+            "exit_gate": "Gate-01A",
+            "qr_code": "assetmx:pass:GP-CHK-001",
+            "checklist": [],
+        },
+    )
+    assert empty_resp.status_code == 400
+
+    # Verify pass remained Approved
+    detail_before = client.get("/api/gate-passes/GP-CHK-001")
+    assert detail_before.status_code == 200
+    assert detail_before.json()["status"] == "Approved"
+
+    # 2. Complete 6-point checklist on Exit Verification -> 200 OK and persisted
+    exit_resp = client.post(
+        "/api/gate-passes/GP-CHK-001/exit-verification",
+        json={
+            "exit_gate": "Gate-01A",
+            "exit_notes": "All 6 checks passed",
+            "qr_code": "assetmx:pass:GP-CHK-001",
+            "checklist": _sample_six_point_checklist(all_checked=True),
+        },
+    )
+    assert exit_resp.status_code == 200, exit_resp.text
+    exit_body = exit_resp.json()
+    assert exit_body["status"] == "Active"
+    assert len(exit_body["history"][-1]["checklist"]) == 6
+    assert all(item["checked"] is True for item in exit_body["history"][-1]["checklist"])
+
+    # 3. Complete 6-point checklist on Entry Verification -> 200 OK and persisted
+    entry_resp = client.post(
+        "/api/gate-passes/GP-CHK-001/entry-verification",
+        json={
+            "entry_gate": "Gate-01B",
+            "entry_notes": "Return intake verified",
+            "qr_code": "assetmx:pass:GP-CHK-001",
+            "checklist": _sample_six_point_checklist(all_checked=True),
+        },
+    )
+    assert entry_resp.status_code == 200, entry_resp.text
+    entry_body = entry_resp.json()
+    assert entry_body["status"] == "Completed"
+    assert len(entry_body["history"]) == 2
+    assert len(entry_body["history"][1]["checklist"]) == 6
+
+    # 4. Movement logs expose the persisted 6-point checklist
+    logs_resp = client.get("/api/gate-passes/movement-logs", params={"search": "GP-CHK-001"})
+    assert logs_resp.status_code == 200, logs_resp.text
+    logs_items = logs_resp.json()["items"]
+    assert len(logs_items) == 2
+    for log_item in logs_items:
+        assert len(log_item["checklist"]) == 6
+        assert all(c["verified"] is True and c["status"] == "Cleared" for c in log_item["checklist"])
+
+    # 5. Non-Returnable pass entry verification rejected with 409 Conflict
+    nonret_resp = client.post(
+        "/api/gate-passes/GP-CHK-NONRET/entry-verification",
+        json={
+            "entry_gate": "Gate-01A",
+            "qr_code": "assetmx:pass:GP-CHK-NONRET",
+            "checklist": _sample_six_point_checklist(all_checked=True),
+        },
+    )
+    assert nonret_resp.status_code == 409
+    assert "Non-returnable" in nonret_resp.json()["detail"]

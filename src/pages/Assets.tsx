@@ -3,6 +3,7 @@ import { DashboardLayout } from '../layouts/DashboardLayout';
 import { AssetFilters } from '../components/AssetFilters';
 import { AssetTable } from '../components/AssetTable';
 import { listAssets, type AssetApiError, type AssetRecord } from '../api/assetApi';
+import { AssetQrScanModal } from '../components/AssetQrScanModal';
 import type { AssetItem } from '../data/assetsData';
 import { getUser } from '../auth/session';
 import './Assets.css';
@@ -31,6 +32,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isQrScanOpen, setIsQrScanOpen] = useState(false);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -360,6 +362,17 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({
             <button
               type="button"
               className="amx-assets-export-btn"
+              onClick={() => setIsQrScanOpen(true)}
+              aria-label="Scan asset QR code"
+            >
+              <span className="material-symbols-outlined" style={{ fontSize: '18px' }} aria-hidden="true">
+                qr_code_scanner
+              </span>
+              <span>Scan Asset QR</span>
+            </button>
+            <button
+              type="button"
+              className="amx-assets-export-btn"
               onClick={handleExport}
               disabled={isExporting}
               aria-label="Export asset inventory records"
@@ -416,6 +429,12 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({
           />
         </div>
       </div>
+
+      <AssetQrScanModal
+        isOpen={isQrScanOpen}
+        onClose={() => setIsQrScanOpen(false)}
+        onOpenAsset={(assetId) => onNavigate?.(`assets/${assetId}`)}
+      />
     </DashboardLayout>
   );
 };
