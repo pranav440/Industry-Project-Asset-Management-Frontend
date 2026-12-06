@@ -20,7 +20,8 @@ export interface MaintenanceRecordItem {
   vendor: string;
   technician?: string;
   cost: number;
-  status: 'Completed' | 'Scheduled';
+  status: 'Completed' | 'Scheduled' | 'In Progress' | 'Cancelled';
+  nextDueDate?: string;
   notes?: string;
   timestamp?: string;
   loggedBy?: string;
@@ -122,6 +123,7 @@ export const AssetMaintenancePage: React.FC<AssetMaintenancePageProps> = ({
     id: record.maintenance_id,
     date: formatDateDisplay(record.service_date),
     isoDate: record.service_date,
+    nextDueDate: record.next_service_date ? formatDateDisplay(record.next_service_date) : undefined,
     type: record.maintenance_type,
     vendor: record.service_vendor,
     technician: record.technician || undefined,
@@ -310,16 +312,10 @@ export const AssetMaintenancePage: React.FC<AssetMaintenancePageProps> = ({
 
   // Navigation Helper
   const handleNav = (subRoute: string) => {
-    if (subRoute === 'dashboard') {
-      onNavigate?.('dashboard');
-    } else if (subRoute === 'assets') {
-      onNavigate?.('assets');
-    } else if (subRoute === 'signout' || subRoute === 'login') {
+    if (subRoute === 'signout' || subRoute === 'login') {
       onSignOut?.();
-    } else if (subRoute.startsWith('assets/')) {
-      onNavigate?.(subRoute);
     } else {
-      onNavigate?.(`assets#${subRoute}`);
+      onNavigate?.(subRoute);
     }
   };
 
@@ -612,15 +608,27 @@ export const AssetMaintenancePage: React.FC<AssetMaintenancePageProps> = ({
               <div className="amx-metric-card">
                 <div className="amx-metric-top">
                   <span className="amx-metric-label">Next Due</span>
-                  <span className="amx-metric-badge unscheduled">
-                    Not Scheduled
+                  <span className={`amx-metric-badge ${records.some((r) => r.nextDueDate || r.status === 'Scheduled') ? '' : 'unscheduled'}`}>
+                    {records.find((r) => r.nextDueDate)?.nextDueDate
+                      ? 'Scheduled'
+                      : records.find((r) => r.status === 'Scheduled')
+                      ? 'Upcoming'
+                      : 'Not Scheduled'}
                   </span>
                 </div>
                 <div className="amx-metric-bottom">
-                  <div className="amx-metric-val" style={{ color: '#64748b' }}>
-                    Not Scheduled
+                  <div className="amx-metric-val" style={records.some((r) => r.nextDueDate || r.status === 'Scheduled') ? undefined : { color: '#64748b' }}>
+                    {records.find((r) => r.nextDueDate)?.nextDueDate ||
+                      records.find((r) => r.status === 'Scheduled')?.date ||
+                      'Not Scheduled'}
                   </div>
-                  <div className="amx-metric-sub">Schedule tracking not configured</div>
+                  <div className="amx-metric-sub">
+                    {records.find((r) => r.nextDueDate)
+                      ? 'Configured next service cycle'
+                      : records.find((r) => r.status === 'Scheduled')
+                      ? 'Upcoming scheduled service'
+                      : 'Schedule tracking not configured'}
+                  </div>
                 </div>
               </div>
 

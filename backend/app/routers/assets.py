@@ -94,6 +94,7 @@ def _maintenance_response(record: Maintenance, asset: Asset, user: User | None) 
         maintenance_id=record.maintenance_id,
         asset_id=asset.asset_id,
         service_date=record.service_date.date(),
+        next_service_date=record.next_service_date.date() if record.next_service_date else None,
         maintenance_type=record.maintenance_type.value,
         service_vendor=record.service_vendor,
         technician=record.technician,
@@ -807,16 +808,18 @@ def create_maintenance(
         asset.status = AssetStatus.active
     after_status = asset.status.value
 
+    target_status = MaintenanceStatus(body.status)
     maintenance_id = f"MNT-{uuid.uuid4().hex[:12].upper()}"
     record = Maintenance(
         maintenance_id=maintenance_id,
         asset_id=asset.id,
         service_date=_to_datetime(body.service_date),
+        next_service_date=_to_datetime(body.next_service_date),
         maintenance_type=MaintenanceType(body.maintenance_type),
         service_vendor=service_vendor,
         technician=body.technician.strip() if body.technician and body.technician.strip() else None,
         maintenance_cost=body.maintenance_cost,
-        status=MaintenanceStatus.completed,
+        status=target_status,
         service_notes=body.service_notes.strip() if body.service_notes and body.service_notes.strip() else None,
         created_by_user_id=admin.id,
     )
@@ -827,7 +830,7 @@ def create_maintenance(
         actor_user_id=admin.id,
         before_state={"asset_status": before_status},
         after_state={"asset_status": after_status, "maintenance_id": maintenance_id},
-        metadata_json={"maintenance_type": body.maintenance_type, "maintenance_status": "Completed"},
+        metadata_json={"maintenance_type": body.maintenance_type, "maintenance_status": target_status.value},
     )
     db.add_all((record, audit))
     db.commit()

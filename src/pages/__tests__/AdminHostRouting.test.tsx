@@ -38,6 +38,22 @@ vi.mock('../HostMovementActivity', () => ({
   ),
 }));
 
+vi.mock('../Maintenance', () => ({
+  default: () => (
+    <div data-testid="global-maintenance-page">
+      Maintenance Management Console
+    </div>
+  ),
+}));
+
+vi.mock('../Administration', () => ({
+  default: () => (
+    <div data-testid="admin-administration-page">
+      Organization Administration Console
+    </div>
+  ),
+}));
+
 vi.mock('../AssetMaintenance', () => ({
   default: (props: any) => (
     <div data-testid="asset-maintenance-page" data-asset-id={props.assetId}>
@@ -97,7 +113,7 @@ describe('Admin & Host Routing Integrity', () => {
     });
   });
 
-  it('2. Admin user on /maintenance renders working Asset Maintenance page', async () => {
+  it('2. Admin user on /maintenance renders global Maintenance Management page, and /assets/:id/maintenance renders asset maintenance', async () => {
     window.history.pushState({}, '', '/maintenance');
     (session.getUser as any).mockReturnValue({
       id: 1,
@@ -110,12 +126,28 @@ describe('Admin & Host Routing Integrity', () => {
       role: 'admin',
     });
 
-    render(<App />);
+    const { unmount } = render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('global-maintenance-page')).toBeDefined();
+    });
+    unmount();
+
+    window.history.pushState({}, '', '/assets/AST-NC-2026-0012/maintenance');
+    const { unmount: unmount2 } = render(<App />);
 
     await waitFor(() => {
       const el = screen.getByTestId('asset-maintenance-page');
       expect(el).toBeDefined();
       expect(el.getAttribute('data-asset-id')).toBe('AST-NC-2026-0012');
+    });
+    unmount2();
+
+    window.history.pushState({}, '', '/administration');
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('admin-administration-page')).toBeDefined();
     });
   });
 
@@ -197,5 +229,21 @@ describe('Admin & Host Routing Integrity', () => {
       expect(screen.queryByTestId('admin-reports-page')).toBeNull();
     });
     unmount3();
+
+    // Attempt direct URL to /maintenance and /administration
+    window.history.pushState({}, '', '/maintenance');
+    const { unmount: unmount4 } = render(<App />);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/dashboard');
+      expect(screen.queryByTestId('global-maintenance-page')).toBeNull();
+    });
+    unmount4();
+
+    window.history.pushState({}, '', '/administration');
+    render(<App />);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/dashboard');
+      expect(screen.queryByTestId('admin-administration-page')).toBeNull();
+    });
   });
 });

@@ -11,8 +11,8 @@
 [![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![MySQL 8.0](https://img.shields.io/badge/MySQL-8.0-4479A1?style=flat-square&logo=mysql&logoColor=white)](https://www.mysql.com/)
 [![SQLAlchemy 2.0](https://img.shields.io/badge/SQLAlchemy-2.0-D71F00?style=flat-square&logo=sqlalchemy&logoColor=white)](https://www.sqlalchemy.org/)
-[![Pytest](https://img.shields.io/badge/Pytest-180%20Passed-brightgreen?style=flat-square&logo=pytest&logoColor=white)](https://docs.pytest.org/)
-[![Vitest](https://img.shields.io/badge/Vitest-204%20Passed-brightgreen?style=flat-square&logo=vitest&logoColor=white)](https://vitest.dev/)
+[![Pytest](https://img.shields.io/badge/Pytest-184%20Passed-brightgreen?style=flat-square&logo=pytest&logoColor=white)](https://docs.pytest.org/)
+[![Vitest](https://img.shields.io/badge/Vitest-213%20Passed-brightgreen?style=flat-square&logo=vitest&logoColor=white)](https://vitest.dev/)
 [![Playwright](https://img.shields.io/badge/Playwright-50%2F50%20Passed-green?style=flat-square&logo=playwright&logoColor=white)](https://playwright.dev/)
 [![License](https://img.shields.io/badge/License-Proprietary-blue?style=flat-square)](#license)
 
@@ -103,7 +103,7 @@ AssetMX strictly enforces exactly **five authorized user roles** across frontend
 | :--- | :--- | :--- |
 | **`employee`** | `/dashboard`, `/create-request`, `/my-requests`, `/my-requests/:id`, `/my-assigned-assets`, `/my-consumption` | Submit requisitions, track personal requests, view assigned assets and consumable usage, update self-service profile. |
 | **`host`** | `/dashboard`, `/gate-pass`, `/gate-pass/:id`, `/movement` | Create gate pass requisitions, monitor team and visitor asset movements, view movement activity ledger. |
-| **`admin`** | `/dashboard`, `/assets/*`, `/consumables/*`, `/requests/*`, `/gate-pass/*`, `/reports/*` | Manage asset inventory, maintenance, valuations, stock adjustments, requisition approvals, gate pass decisions, operational reporting. |
+| **`admin`** | `/dashboard`, `/assets/*`, `/consumables/*`, `/requests/*`, `/gate-pass/*`, `/maintenance`, `/administration`, `/reports/*` | Manage asset inventory, global & asset maintenance, organization master data (departments, categories, locations, thresholds), valuations, stock adjustments, requisition approvals, gate pass decisions, operational reporting. |
 | **`guard`** | `/dashboard`, `/gate-verification`, `/entry-exit-logs`, `/security-incidents` | Live camera QR scanning, physical item verification, timestamping exit/entry clearances, logging checkpoint discrepancies and security incidents. |
 | **`superadmin`** | `/dashboard`, `/superadmin/users`, `/superadmin/audit-logs/*`, `/superadmin/config`, `/superadmin/analytics` | Manage organization accounts, force password resets, maintain system configurations, inspect immutable audit trails with JSON state diffs. |
 
@@ -242,6 +242,8 @@ AssetMX exposes 74 operational REST endpoints organized across 10 functional dom
 | **Consumables** | 7 | `GET/POST /api/consumables`, `GET /consumables/my`, `PUT /consumables/{id}`, `/issue`, `/stock` |
 | **Gate Passes** | 11 | `GET/POST /api/gate-passes`, `/movement-logs`, `/escalation-register`, `/decision`, `/exit-verification`, `/entry-verification`, `/escalate`, `/validate-qr` |
 | **SuperAdmin** | 11 | `GET/POST/PUT/PATCH /api/superadmin/users/*`, `POST /users/{id}/reset-password`, `GET /audit-logs`, `/audit-logs/{id}`, `/audit-logs/export`, `GET/PUT /config`, `GET /analytics` |
+| **Maintenance (Global)** | 5 | `GET/POST /api/maintenance`, `GET/PUT/DELETE /api/maintenance/{id}` (overview KPIs, scheduling, overdue tracking, asset history) |
+| **Administration** | 16 | `GET /api/administration/overview`, CRUD `/departments/*`, `/categories/*`, `/locations/*`, `GET/PUT /settings` |
 | **Departments** | 4 | `GET/POST /api/departments`, `GET/PUT /api/departments/{id}` |
 | **Reports** | 1 | `GET /api/reports/admin` (utilization, requests, maintenance, disposals) |
 | **Notifications** | 5 | `GET /api/notifications`, `POST /check-alerts`, `POST /read-all`, `PATCH/POST /{id}/read` |
@@ -258,13 +260,13 @@ AssetMX is verified by automated test suites spanning unit, API integration, dat
 cd backend
 python -m pytest
 ```
-*Result:* **180 passed**, 0 failed, 1 warning (100% pass rate).
+*Result:* **184 passed**, 0 failed, 1 warning (100% pass rate).
 
 ### Running Frontend Tests (Vitest)
 ```bash
 npm test -- --run --testTimeout=15000
 ```
-*Result:* **204 passed**, 0 failed across 21 test files (100% pass rate).
+*Result:* **213 passed**, 0 failed across 23 test files (100% pass rate).
 
 ### Running Production Bundle Build
 ```bash
@@ -310,17 +312,19 @@ Industry-Project-Asset-Management-Frontend/
 │   │   ├── security.py                        # bcrypt hashing & JWT token handling
 │   │   ├── seed.py                            # Database bootstrapping & demo seeds
 │   │   └── routers/                           # Domain-driven API routers
+│   │       ├── administration.py              # Organization departments, categories, locations, thresholds
 │   │       ├── assets.py                      # Non-consumable inventory, transfers, maintenance
 │   │       ├── auth.py                        # Login, JWT, profile update, password reset
 │   │       ├── consumables.py                 # Consumable stock, issues, adjustments
 │   │       ├── dashboard.py                   # Role-specific operational dashboards
 │   │       ├── departments.py                 # Corporate department & cost-center CRUD
 │   │       ├── gate_passes.py                 # Gate pass lifecycle, QR verification, escalations
+│   │       ├── maintenance.py                 # Global maintenance schedule, overdue tracking, CRUD
 │   │       ├── notifications.py               # In-app alerts, background monitor, mark-read
 │   │       ├── reports.py                     # Administrative analytics & operational reports
 │   │       ├── requests.py                    # Requisitions, state machine, attachments
 │   │       └── superadmin.py                  # User management, audit trail, config, analytics
-│   └── tests/                                 # Pytest test suites (180 tests)
+│   └── tests/                                 # Pytest test suites (184 tests)
 │
 └── src/                                       # React Frontend Application
     ├── App.tsx                                # Canonical routing & top-level route guards
@@ -329,7 +333,8 @@ Industry-Project-Asset-Management-Frontend/
     ├── auth/                                  # Session storage & auth state helpers
     ├── components/                            # Reusable UI components (Header, Sidebar, Cards)
     ├── layouts/                               # Application shells & dashboard layout
-    └── pages/                                 # 41 Page Components across all 5 roles
+    └── pages/                                 # 43 Page Components across all 5 roles
+        ├── Administration.tsx                 # Organization master data & threshold management
         ├── AddConsumable.tsx                  # Consumable SKU creation
         ├── AddExternalRequest.tsx             # External requisition intake form
         ├── AddNewAsset.tsx                    # Asset registration & QR tag modal
@@ -357,13 +362,14 @@ Industry-Project-Asset-Management-Frontend/
         ├── HostGatePasses.tsx                 # Host gate pass creation & tracking
         ├── HostMovementActivity.tsx           # Department movement history
         ├── Login.tsx                          # Authentication portal
+        ├── Maintenance.tsx                    # Global maintenance schedule & service ledger
         ├── ReportsOverview.tsx                # Reporting index
         ├── SuperAdminAuditDetails.tsx         # Dedicated audit event inspection
         ├── SuperAdminAuditLogs.tsx            # Immutable system audit trail & export
         ├── SuperAdminPlatformAnalytics.tsx    # Governance metrics & trend charts
         ├── SuperAdminSystemConfig.tsx         # Dynamic platform configuration
         ├── SuperAdminUserManagement.tsx       # User directory, modals, password reset
-        └── __tests__/                         # Vitest unit test suites (204 tests)
+        └── __tests__/                         # Vitest unit test suites (213 tests)
 ```
 
 ---

@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.deps import require_admin_or_superadmin, require_authenticated_user
-from app.models import Department, User
+from app.models import AuditLog, Department, User
 from app.schemas import (
     DepartmentCreate,
     DepartmentListResponse,
@@ -57,6 +57,15 @@ def create_department(
         is_active=True,
     )
     db.add(department)
+    db.flush()
+    db.add(
+        AuditLog(
+            action="department.created",
+            actor_user_id=_admin.id,
+            after_state={"code": department.code, "name": department.name, "cost_center": department.cost_center, "is_active": True},
+            metadata_json={"department_id": department.id, "code": department.code},
+        )
+    )
     db.commit()
     db.refresh(department)
     return DepartmentOut.model_validate(department)
@@ -90,6 +99,12 @@ def update_department(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Department with ID {department_id} not found",
         )
+    before_state = {
+        "name": dept.name,
+        "cost_center": dept.cost_center,
+        "budget_annual": float(dept.budget_annual) if dept.budget_annual is not None else None,
+        "is_active": dept.is_active,
+    }
     if body.name is not None:
         name = body.name.strip()
         existing_name = db.scalar(
@@ -107,6 +122,20 @@ def update_department(
         dept.budget_annual = body.budget_annual
     if body.is_active is not None:
         dept.is_active = body.is_active
+    db.add(
+        AuditLog(
+            action="department.updated",
+            actor_user_id=_admin.id,
+            before_state=before_state,
+            after_state={
+                "name": dept.name,
+                "cost_center": dept.cost_center,
+                "budget_annual": float(dept.budget_annual) if dept.budget_annual is not None else None,
+                "is_active": dept.is_active,
+            },
+            metadata_json={"department_id": dept.id, "code": dept.code},
+        )
+    )
     db.commit()
     db.refresh(dept)
     return DepartmentOut.model_validate(dept)

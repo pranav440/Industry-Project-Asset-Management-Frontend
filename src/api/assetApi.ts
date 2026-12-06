@@ -96,11 +96,12 @@ export interface MaintenanceApiRecord {
   maintenance_id: string;
   asset_id: string;
   service_date: string;
+  next_service_date?: string | null;
   maintenance_type: 'Preventive' | 'Corrective';
   service_vendor: string;
   technician: string | null;
   maintenance_cost: number;
-  status: 'Completed';
+  status: 'Completed' | 'Scheduled' | 'In Progress' | 'Cancelled';
   service_notes: string | null;
   created_at: string;
   created_by: string;
