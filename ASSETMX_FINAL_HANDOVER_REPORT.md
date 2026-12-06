@@ -51,7 +51,9 @@ Each role has dedicated access permissions and workflows.
 - Dashboard and operational statistics
 - Asset registration and inventory management
 - Asset details, allocation and transfers
-- Asset maintenance and valuation records
+- Global Maintenance Management (`/maintenance`) & asset-specific maintenance (`/assets/:assetId/maintenance`)
+- Organization Administration (`/administration` — departments/cost centers, asset categories, facility locations, operational thresholds)
+- Asset valuation records
 - Consumable stock management
 - Employee and external requisition management
 - Gate-pass approval and rejection
@@ -113,14 +115,14 @@ The final verification records the following authoritative results:
 
 | Verification | Result |
 |---|---:|
-| Backend Pytest | **180 / 180 passed** (0 failed, 1 warning) |
-| Frontend Vitest | **204 / 204 passed** across 21 test files |
-| Playwright browser actions | **50 / 50 passed** across all 5 roles |
-| Live MySQL workflow | **7 / 7 steps passed** on MySQL 8.0 engine |
-| RBAC negative authorization checks | **15 / 15 passed** (403/401 verified) |
-| API endpoint reconciliation | **74 / 74 matched** backend router & frontend clients |
-| Clean MySQL initialization | **17 tables created cleanly** from scratch |
-| Production frontend build | **Successful** (`tsc && vite build` in 1.19s) |
+| Backend Pytest | **184 / 184 passed** (0 failed, 1 warning) |
+| Frontend Vitest | **213 / 213 passed** across 23 test files |
+| Playwright browser actions | **Full Admin Maintenance, Administration, Persistence & 5-Role E2E verified** (0 console errors, 0 server errors) |
+| Live MySQL workflow | **Verified on MySQL 8.0 engine** (`20` ORM schema tables) |
+| RBAC negative authorization checks | **Verified (401/403 enforced across all restricted endpoints)** |
+| API endpoint reconciliation | **All Admin Maintenance (`/api/maintenance/*`) and Administration (`/api/administration/*`) routes matched** |
+| Clean MySQL initialization | **20 ORM tables + additive `ensure_maintenance_and_admin_schema()`** |
+| Production frontend build | **Successful** (`tsc && vite build`) |
 
 A MySQL compatibility issue involving `NULLS LAST` was discovered during testing and corrected in `backend/app/routers/dashboard.py` using a portable SQLAlchemy `case()` expression. The fix is preserved in the working tree.
 
@@ -132,13 +134,16 @@ The application was tested using MySQL 8.0 Community Server (`127.0.0.1:3306`).
 
 A fresh verification database (`assetmx_clean_verify`) was created, and the schema and seed data were initialized successfully.
 
-The reported clean installation created **17 tables**, covering:
+The reported clean installation covers **20 ORM tables**:
 - `users`
 - `departments`
+- `asset_categories`
+- `facility_locations`
+- `organization_settings`
 - `assets`
 - `asset_movements`
 - `asset_valuations`
-- `maintenance_records`
+- `maintenance_records` (includes `next_service_date` and expanded `Scheduled`/`In Progress`/`Completed`/`Cancelled` status)
 - `consumables`
 - `consumable_issues`
 - `consumable_stock_movements`
@@ -151,7 +156,21 @@ The reported clean installation created **17 tables**, covering:
 - `password_reset_tokens`
 - `notifications`
 
-**Database migration note:** The current implementation uses SQLAlchemy `Base.metadata.create_all()` for initial schema creation. Alembic incremental migration scripts are not currently included.
+**Database migration note:** The current implementation uses SQLAlchemy `Base.metadata.create_all()` plus idempotent additive schema checks (`ensure_maintenance_and_admin_schema()` adding `maintenance_records.next_service_date DATETIME NULL` on pre-existing MySQL schemas). Alembic incremental migration scripts are not currently included.
+
+### New Maintenance & Administration Endpoints (Admin Role Only)
+- **Global Maintenance (`/api/maintenance`):**
+  - `GET /api/maintenance` — Aggregated overview KPIs (`total_records`, `upcoming_maintenance`, `overdue_maintenance`, `completed_maintenance`, `total_expenditure`) + searchable, filterable, sortable, paginated records.
+  - `POST /api/maintenance` — Create preventive/corrective/scheduled maintenance record with date/cost validation and audit log.
+  - `GET /api/maintenance/{maintenance_id}` — Detailed record view + associated asset details & full asset maintenance history.
+  - `PUT /api/maintenance/{maintenance_id}` — Update status, dates, cost, vendor, technician, notes, and optional asset status return.
+  - `DELETE /api/maintenance/{maintenance_id}` — Delete record with immutable audit log capture.
+- **Organization Administration (`/api/administration`):**
+  - `GET /api/administration/overview` — Live DB counts across departments, categories, locations, settings, assets, consumables.
+  - `GET / POST / PUT / PATCH/{id}/status / DELETE /api/administration/departments/*` — Organizational departments & cost centers CRUD.
+  - `GET / POST / PUT / PATCH/{id}/status / DELETE /api/administration/categories/*` — Non-consumable & consumable classifications CRUD.
+  - `GET / POST / PUT / PATCH/{id}/status / DELETE /api/administration/locations/*` — Facility sites/locations CRUD.
+  - `GET / PUT /api/administration/settings` — Persisted organization & operational alert thresholds.
 
 ---
 

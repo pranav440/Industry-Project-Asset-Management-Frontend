@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     Asset,
+    AssetCategory,
     AssetMovement,
     AssetMovementStatus,
     AssetStatus,
@@ -14,12 +15,15 @@ from app.models import (
     ConsumableOperationType,
     ConsumableStockMovement,
     Department,
+    FacilityLocation,
     GatePass,
     GatePassHistory,
     GatePassStatus,
     GatePassType,
     Maintenance,
+    MaintenanceStatus,
     MaintenanceType,
+    OrganizationSetting,
     Request,
     RequestHistory,
     RequestPriority,
@@ -356,31 +360,61 @@ def seed_development_demo_data(db: Session) -> None:
             "maintenance_id": "MNT-DEV-001",
             "asset_name": "Canon ImageRUNNER Copier",
             "service_date": datetime(2026, 8, 12, 9, 30),
+            "next_service_date": datetime(2027, 2, 12, 9, 30),
             "maintenance_type": MaintenanceType.preventive,
             "service_vendor": "Canon Service Desk",
             "technician": "Ramesh Nair",
             "maintenance_cost": 4200.00,
+            "status": MaintenanceStatus.completed,
             "service_notes": "Scheduled preventive service for network copier and paper path calibration.",
         },
         {
             "maintenance_id": "MNT-DEV-002",
             "asset_name": "Bosch Cordless Drill",
             "service_date": datetime(2026, 9, 2, 14, 0),
+            "next_service_date": datetime(2026, 12, 28, 10, 0),
             "maintenance_type": MaintenanceType.corrective,
             "service_vendor": "Bosch Field Support",
             "technician": "Aisha Khan",
             "maintenance_cost": 1850.00,
+            "status": MaintenanceStatus.completed,
             "service_notes": "Battery pack fault corrected and torque calibration adjusted.",
         },
         {
             "maintenance_id": "MNT-DEV-003",
             "asset_name": "Dell Latitude 5440 Laptop",
             "service_date": datetime(2026, 9, 11, 11, 15),
+            "next_service_date": datetime(2027, 3, 11, 11, 15),
             "maintenance_type": MaintenanceType.preventive,
             "service_vendor": "Dell Care Services",
             "technician": "Samir Malik",
             "maintenance_cost": 2600.00,
+            "status": MaintenanceStatus.completed,
             "service_notes": "Endpoint health review and SSD diagnostics.",
+        },
+        {
+            "maintenance_id": "MNT-DEV-004",
+            "asset_name": "Dell PowerEdge Server",
+            "service_date": datetime.combine(date.today() + timedelta(days=14), datetime.min.time()),
+            "next_service_date": datetime.combine(date.today() + timedelta(days=104), datetime.min.time()),
+            "maintenance_type": MaintenanceType.preventive,
+            "service_vendor": "Dell Enterprise Support",
+            "technician": "Vikram Mehta",
+            "maintenance_cost": 8500.00,
+            "status": MaintenanceStatus.scheduled,
+            "service_notes": "Quarterly rack firmware audit and thermal fan inspection scheduled.",
+        },
+        {
+            "maintenance_id": "MNT-DEV-005",
+            "asset_name": "APC Smart-UPS 1500VA",
+            "service_date": datetime.combine(date.today() - timedelta(days=5), datetime.min.time()),
+            "next_service_date": None,
+            "maintenance_type": MaintenanceType.preventive,
+            "service_vendor": "APC PowerCare",
+            "technician": "Suresh Verma",
+            "maintenance_cost": 3200.00,
+            "status": MaintenanceStatus.scheduled,
+            "service_notes": "Battery bank load test and inverter calibration awaiting completion.",
         },
     ]
     for row in maintenance_rows:
@@ -393,11 +427,12 @@ def seed_development_demo_data(db: Session) -> None:
             maintenance_id=row["maintenance_id"],
             asset_id=asset.id,
             service_date=row["service_date"],
+            next_service_date=row.get("next_service_date"),
             maintenance_type=row["maintenance_type"],
             service_vendor=row["service_vendor"],
             technician=row["technician"],
             maintenance_cost=row["maintenance_cost"],
-            status="Completed",
+            status=row.get("status", MaintenanceStatus.completed),
             service_notes=row["service_notes"],
             created_by_user_id=admin_user.id,
         ))
@@ -1028,6 +1063,105 @@ def seed_development_demo_data(db: Session) -> None:
     db.commit()
 
 
+SEED_CATEGORIES = [
+    {"code": "CAT-HW", "name": "Hardware", "asset_class": "Non-Consumable", "sub_category": "End-User Devices", "default_depreciation": "Straight Line Method (3 Years)", "description": "Standard enterprise laptops, desktops, and printers"},
+    {"code": "CAT-CMP", "name": "Hardware / Compute", "asset_class": "Non-Consumable", "sub_category": "Workstations", "default_depreciation": "Straight Line Method (3 Years)", "description": "High-performance engineering laptops and workstations"},
+    {"code": "CAT-ELN", "name": "Electronics", "asset_class": "Non-Consumable", "sub_category": "AV & Displays", "default_depreciation": "Straight Line Method (4 Years)", "description": "Conference room displays, projectors, and audio systems"},
+    {"code": "CAT-ELC", "name": "Electrical", "asset_class": "Non-Consumable", "sub_category": "Power & Backup", "default_depreciation": "Written Down Value (15%)", "description": "UPS units, stabilizers, and electrical backup gear"},
+    {"code": "CAT-EQP", "name": "Equipment", "asset_class": "Non-Consumable", "sub_category": "Facility Tools", "default_depreciation": "Straight Line Method (5 Years)", "description": "Workshop tools and specialized engineering equipment"},
+    {"code": "CAT-INF", "name": "IT Infrastructure", "asset_class": "Non-Consumable", "sub_category": "Servers & Networking", "default_depreciation": "Straight Line Method (5 Years)", "description": "Rack servers, switches, firewalls, and SAN storage"},
+    {"code": "CAT-OFF", "name": "Office Supplies", "asset_class": "Consumable", "sub_category": "Stationery & Print", "default_depreciation": None, "description": "Toner cartridges, paper reams, and desk supplies"},
+    {"code": "CAT-SAF", "name": "Safety Gear", "asset_class": "Consumable", "sub_category": "PPE & Lab Safety", "default_depreciation": None, "description": "Antistatic gloves, goggles, and workshop PPE"},
+]
+
+SEED_LOCATIONS = [
+    {"code": "LOC-ADM", "name": "Admin Office", "site_type": "Office", "building": "HQ Main Block", "floor_or_zone": "Ground Floor", "address": "Campus Wing A"},
+    {"code": "LOC-CRA", "name": "Conference Room A", "site_type": "Office", "building": "HQ Main Block", "floor_or_zone": "Floor 2", "address": "Executive Wing"},
+    {"code": "LOC-CRB", "name": "Conference Room B", "site_type": "Office", "building": "HQ Main Block", "floor_or_zone": "Floor 2", "address": "Operations Wing"},
+    {"code": "LOC-DSN", "name": "Design Studio", "site_type": "Office", "building": "Annex B", "floor_or_zone": "Floor 3", "address": "Creative Pod"},
+    {"code": "LOC-FIN", "name": "Finance Office", "site_type": "Office", "building": "HQ Main Block", "floor_or_zone": "Floor 3", "address": "East Wing"},
+    {"code": "LOC-HQ4", "name": "HQ - Floor 4", "site_type": "Office", "building": "HQ Main Block", "floor_or_zone": "Floor 4", "address": "Engineering Floor"},
+    {"code": "LOC-ITO", "name": "IT Office", "site_type": "Office", "building": "HQ Main Block", "floor_or_zone": "Floor 1", "address": "IT Helpdesk Bay"},
+    {"code": "LOC-LAB", "name": "Lab - Building A", "site_type": "Lab", "building": "Building A", "floor_or_zone": "Zone 1", "address": "R&D Test Facility"},
+    {"code": "LOC-MNT", "name": "Maintenance Workshop", "site_type": "Workshop", "building": "Service Block", "floor_or_zone": "Bay 2", "address": "Utility Yard"},
+    {"code": "LOC-SRV", "name": "Server Room", "site_type": "Server Room", "building": "HQ Main Block", "floor_or_zone": "Basement Secure Zone", "address": "Data Center Core"},
+]
+
+SEED_ADMIN_SETTINGS = [
+    {
+        "setting_key": "org.name",
+        "setting_value": "AssetMX Enterprise Operations",
+        "value_type": "string",
+        "category": "Organization",
+        "label": "Organization Display Name",
+        "description": "Primary organizational entity name shown across asset reports and gate passes.",
+    },
+    {
+        "setting_key": "org.currency_symbol",
+        "setting_value": "₹",
+        "value_type": "string",
+        "category": "Organization",
+        "label": "Default Currency Symbol",
+        "description": "Currency prefix used for asset valuations and maintenance cost ledgers.",
+    },
+    {
+        "setting_key": "inventory.default_low_stock_threshold",
+        "setting_value": "15",
+        "value_type": "int",
+        "category": "Inventory Thresholds",
+        "label": "Default Consumable Reorder Threshold",
+        "description": "Baseline minimum stock level used when registering new consumable batches.",
+    },
+    {
+        "setting_key": "inventory.expiry_warning_days",
+        "setting_value": "30",
+        "value_type": "int",
+        "category": "Alerts",
+        "label": "Consumable Expiry Alert Window (Days)",
+        "description": "Number of days ahead of expiry to surface dashboard near-expiry alerts.",
+    },
+    {
+        "setting_key": "lifecycle.warranty_alert_days",
+        "setting_value": "45",
+        "value_type": "int",
+        "category": "Alerts",
+        "label": "Warranty / EOL Alert Lead Time (Days)",
+        "description": "Advance warning days before non-consumable warranty expiration or end-of-life.",
+    },
+    {
+        "setting_key": "maintenance.preventive_interval_days",
+        "setting_value": "90",
+        "value_type": "int",
+        "category": "Lifecycle & Maintenance",
+        "label": "Default Preventive Maintenance Interval (Days)",
+        "description": "Standard service cycle interval suggested when scheduling next maintenance.",
+    },
+]
+
+
+def seed_administration_master_data(db: Session) -> None:
+    seed_departments(db)
+
+    for cat in SEED_CATEGORIES:
+        existing_cat = db.scalar(select(AssetCategory).where(AssetCategory.code == cat["code"]))
+        if existing_cat is None:
+            db.add(AssetCategory(**cat, is_active=True))
+
+    for loc in SEED_LOCATIONS:
+        existing_loc = db.scalar(select(FacilityLocation).where(FacilityLocation.code == loc["code"]))
+        if existing_loc is None:
+            db.add(FacilityLocation(**loc, is_active=True))
+
+    for setting in SEED_ADMIN_SETTINGS:
+        existing_setting = db.scalar(
+            select(OrganizationSetting).where(OrganizationSetting.setting_key == setting["setting_key"])
+        )
+        if existing_setting is None:
+            db.add(OrganizationSetting(**setting))
+
+    db.commit()
+
+
 if __name__ == "__main__":
     from app.database import SessionLocal, Base, engine
 
@@ -1035,6 +1169,7 @@ if __name__ == "__main__":
     db = SessionLocal()
     try:
         seed_users(db)
+        seed_administration_master_data(db)
         seed_demo_assets(db)
         seed_development_demo_data(db)
         db.commit()

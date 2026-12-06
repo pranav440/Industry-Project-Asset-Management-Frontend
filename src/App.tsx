@@ -7,6 +7,8 @@ import AssetDetailsPage from './pages/AssetDetails';
 import AddNewAssetPage from './pages/AddNewAsset';
 import AssetTransferPage from './pages/AssetTransfer';
 import AssetMaintenancePage from './pages/AssetMaintenance';
+import MaintenancePage from './pages/Maintenance';
+import AdministrationPage from './pages/Administration';
 import ConsumablesPage from './pages/Consumables';
 import ConsumableDetailsPage from './pages/ConsumableDetails';
 import AddConsumablePage from './pages/AddConsumable';
@@ -58,6 +60,8 @@ type Route =
   | 'asset-details'
   | 'asset-transfer'
   | 'asset-maintenance'
+  | 'maintenance'
+  | 'administration'
   | 'add-asset'
   | 'consumables'
   | 'consumable-details'
@@ -174,7 +178,10 @@ function currentRoute(): {
       return { name: 'movement' };
     }
     if (path === '/maintenance' || path === '/maintenance/') {
-      return { name: 'asset-maintenance', assetId: 'AST-NC-2026-0012' };
+      return { name: 'maintenance' };
+    }
+    if (path === '/administration' || path === '/administration/') {
+      return { name: 'administration' };
     }
     if (path === '/gate-pass' || path === '/gate-pass/') {
       return { name: 'gate-pass' };
@@ -271,6 +278,8 @@ export default function App() {
       route !== 'asset-details' &&
       route !== 'asset-transfer' &&
       route !== 'asset-maintenance' &&
+      route !== 'maintenance' &&
+      route !== 'administration' &&
       route !== 'add-asset' &&
       route !== 'consumables' &&
       route !== 'consumable-details' &&
@@ -394,6 +403,13 @@ export default function App() {
         setRouteInfo({ name: 'dashboard' });
       }
       if (
+        user?.role !== 'admin' &&
+        (route === 'maintenance' || route === 'administration')
+      ) {
+        window.history.replaceState({}, '', '/dashboard');
+        setRouteInfo({ name: 'dashboard' });
+      }
+      if (
         user?.role !== 'superadmin' &&
         (route === 'superadmin-users' ||
           route === 'superadmin-audit-logs' ||
@@ -494,6 +510,11 @@ export default function App() {
 
     if (subRoute === 'maintenance') {
       navigate('/maintenance');
+      return;
+    }
+
+    if (subRoute === 'administration') {
+      navigate('/administration');
       return;
     }
 
@@ -795,6 +816,26 @@ export default function App() {
     return (
       <AssetTransferPage
         assetId={routeInfo.assetId || 'AST-NC-2026-0012'}
+        onNavigate={handleSubRouteNav}
+        onSignOut={signOut}
+      />
+    );
+  }
+
+  // Global Admin Maintenance Route
+  if (route === 'maintenance' && getToken() && currentUser?.role === 'admin') {
+    return (
+      <MaintenancePage
+        onNavigate={handleSubRouteNav}
+        onSignOut={signOut}
+      />
+    );
+  }
+
+  // Admin Administration Route
+  if (route === 'administration' && getToken() && currentUser?.role === 'admin') {
+    return (
+      <AdministrationPage
         onNavigate={handleSubRouteNav}
         onSignOut={signOut}
       />

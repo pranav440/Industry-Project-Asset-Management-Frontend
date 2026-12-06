@@ -113,6 +113,24 @@ def ensure_notification_schema() -> None:
         Notification.__table__.create(bind=engine, checkfirst=True)
 
 
+def ensure_maintenance_and_admin_schema() -> None:
+    """Ensure maintenance next_service_date column and admin master-data tables exist on MySQL."""
+    if engine.dialect.name != "mysql":
+        return
+    inspector = inspect(engine)
+    table_names = set(inspector.get_table_names())
+    if "maintenance_records" in table_names:
+        columns = {column["name"] for column in inspector.get_columns("maintenance_records")}
+        if "next_service_date" not in columns:
+            with engine.begin() as connection:
+                connection.execute(text("ALTER TABLE maintenance_records ADD COLUMN next_service_date DATETIME NULL"))
+
+    from app.models import AssetCategory, FacilityLocation, OrganizationSetting
+    for model_cls in (AssetCategory, FacilityLocation, OrganizationSetting):
+        if model_cls.__tablename__ not in table_names:
+            model_cls.__table__.create(bind=engine, checkfirst=True)
+
+
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 

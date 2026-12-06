@@ -383,7 +383,10 @@ class MaintenanceType(str, enum.Enum):
 
 
 class MaintenanceStatus(str, enum.Enum):
+    scheduled = "Scheduled"
+    in_progress = "In Progress"
     completed = "Completed"
+    cancelled = "Cancelled"
 
 
 class Maintenance(Base):
@@ -396,6 +399,7 @@ class Maintenance(Base):
     maintenance_id: Mapped[str] = mapped_column(String(64), index=True)
     asset_id: Mapped[int] = mapped_column(ForeignKey("assets.id"), index=True)
     service_date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    next_service_date: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     maintenance_type: Mapped[MaintenanceType] = mapped_column(
         Enum(MaintenanceType, native_enum=False, length=32),
     )
@@ -412,6 +416,79 @@ class Maintenance(Base):
         server_default=func.now(),
     )
     created_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+
+
+class AssetCategory(Base):
+    __tablename__ = "asset_categories"
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_asset_categories_code"),
+        UniqueConstraint("name", name="uq_asset_categories_name"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(32), index=True)
+    name: Mapped[str] = mapped_column(String(120), index=True)
+    asset_class: Mapped[str] = mapped_column(String(32), default="Non-Consumable")
+    sub_category: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    default_depreciation: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    is_active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class FacilityLocation(Base):
+    __tablename__ = "facility_locations"
+    __table_args__ = (
+        UniqueConstraint("code", name="uq_facility_locations_code"),
+        UniqueConstraint("name", name="uq_facility_locations_name"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(32), index=True)
+    name: Mapped[str] = mapped_column(String(160), index=True)
+    site_type: Mapped[str] = mapped_column(String(64), default="Office")
+    building: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    floor_or_zone: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    address: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    is_active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class OrganizationSetting(Base):
+    __tablename__ = "organization_settings"
+    __table_args__ = (
+        UniqueConstraint("setting_key", name="uq_organization_settings_key"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    setting_key: Mapped[str] = mapped_column(String(120), index=True)
+    setting_value: Mapped[str] = mapped_column(String(500))
+    value_type: Mapped[str] = mapped_column(String(32), default="string")
+    category: Mapped[str] = mapped_column(String(64), default="Organization")
+    label: Mapped[str] = mapped_column(String(160))
+    description: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    updated_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
 
 
 class ConsumableOperationType(str, enum.Enum):

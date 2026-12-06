@@ -611,25 +611,37 @@ class AssetTransferOut(BaseModel):
     asset: AssetOut
 
 
+MaintenanceStatusValue = Literal["Scheduled", "In Progress", "Completed", "Cancelled"]
+
+
 class MaintenanceCreate(BaseModel):
     service_date: date
+    next_service_date: date | None = None
     maintenance_type: Literal["Preventive", "Corrective"]
     service_vendor: str = Field(min_length=1, max_length=255)
     technician: str | None = Field(default=None, max_length=255)
     maintenance_cost: float = Field(ge=0, le=9999999999.99)
+    status: MaintenanceStatusValue = "Completed"
     service_notes: str | None = Field(default=None, max_length=2000)
     asset_status: AssetStatusValue | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "MaintenanceCreate":
+        if self.next_service_date is not None and self.next_service_date < self.service_date:
+            raise ValueError("Next service date cannot be earlier than service date")
+        return self
 
 
 class MaintenanceOut(BaseModel):
     maintenance_id: str
     asset_id: str
     service_date: date
+    next_service_date: date | None = None
     maintenance_type: Literal["Preventive", "Corrective"]
     service_vendor: str
     technician: str | None
     maintenance_cost: float
-    status: Literal["Completed"]
+    status: MaintenanceStatusValue
     service_notes: str | None
     created_at: datetime
     created_by: str
@@ -642,7 +654,7 @@ class MaintenanceHistoryOut(BaseModel):
     serviceEvent: str
     vendor: str
     cost: str
-    status: Literal["Completed", "Scheduled", "In Progress"]
+    status: Literal["Completed", "Scheduled", "In Progress", "Cancelled"]
 
 
 class AssetValuationCreate(BaseModel):
@@ -1573,6 +1585,325 @@ class AlertEvaluationResult(BaseModel):
     low_stock_alerts_generated: int
     maintenance_alerts_generated: int
     total_notifications_created: int
+
+
+# ── Global Admin Maintenance Schemas ───────────────────────────────────────────
+
+class GlobalMaintenanceCreate(BaseModel):
+    asset_id: str = Field(min_length=1, max_length=64)
+    service_date: date
+    next_service_date: date | None = None
+    maintenance_type: Literal["Preventive", "Corrective"]
+    service_vendor: str = Field(min_length=1, max_length=255)
+    technician: str | None = Field(default=None, max_length=255)
+    maintenance_cost: float = Field(ge=0, le=9999999999.99)
+    status: MaintenanceStatusValue = "Completed"
+    service_notes: str | None = Field(default=None, max_length=2000)
+    asset_status: AssetStatusValue | None = None
+
+    @field_validator("asset_id", "service_vendor")
+    @classmethod
+    def validate_non_empty(cls, v: str) -> str:
+        s = v.strip()
+        if not s:
+            raise ValueError("Field cannot be empty")
+        return s
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "GlobalMaintenanceCreate":
+        if self.next_service_date is not None and self.next_service_date < self.service_date:
+            raise ValueError("Next service date cannot be earlier than service date")
+        return self
+
+
+class GlobalMaintenanceUpdate(BaseModel):
+    service_date: date | None = None
+    next_service_date: date | None = None
+    clear_next_service_date: bool = False
+    maintenance_type: Literal["Preventive", "Corrective"] | None = None
+    service_vendor: str | None = Field(default=None, min_length=1, max_length=255)
+    technician: str | None = Field(default=None, max_length=255)
+    maintenance_cost: float | None = Field(default=None, ge=0, le=9999999999.99)
+    status: MaintenanceStatusValue | None = None
+    service_notes: str | None = Field(default=None, max_length=2000)
+    asset_status: AssetStatusValue | None = None
+
+    @field_validator("service_vendor")
+    @classmethod
+    def validate_vendor(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if not s:
+            raise ValueError("Service vendor cannot be empty")
+        return s
+
+
+class GlobalMaintenanceItemOut(BaseModel):
+    maintenance_id: str
+    asset_id: str
+    asset_name: str
+    asset_category: str
+    asset_location: str
+    asset_status: str
+    asset_custodian: str
+    service_date: date
+    next_service_date: date | None = None
+    maintenance_type: Literal["Preventive", "Corrective"]
+    service_vendor: str
+    technician: str | None = None
+    maintenance_cost: float
+    status: MaintenanceStatusValue
+    effective_status: str
+    is_overdue: bool = False
+    is_upcoming: bool = False
+    service_notes: str | None = None
+    created_at: datetime
+    created_by: str
+
+
+class GlobalMaintenanceSummaryOut(BaseModel):
+    total_records: int
+    upcoming_maintenance: int
+    overdue_maintenance: int
+    completed_maintenance: int
+    in_progress_maintenance: int
+    scheduled_maintenance: int
+    cancelled_maintenance: int
+    total_expenditure: float
+
+
+class GlobalMaintenanceListResponse(BaseModel):
+    summary: GlobalMaintenanceSummaryOut
+    items: list[GlobalMaintenanceItemOut]
+    total: int
+    page: int
+    page_size: int
+    total_pages: int
+
+
+class GlobalMaintenanceAssetInfoOut(BaseModel):
+    asset_id: str
+    name: str
+    category: str
+    status: str
+    location: str
+    custodian: str
+    serial_number: str | None = None
+    vendor_name: str
+    warranty_period: str
+
+
+class GlobalMaintenanceDetailOut(BaseModel):
+    record: GlobalMaintenanceItemOut
+    asset: GlobalMaintenanceAssetInfoOut
+    asset_history: list[GlobalMaintenanceItemOut]
+
+
+# ── Admin Administration Master-Data & Configuration Schemas ───────────────────
+
+class AdminDepartmentCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=32)
+    name: str = Field(min_length=2, max_length=120)
+    cost_center: str | None = Field(default=None, max_length=64)
+    budget_annual: decimal.Decimal | None = Field(default=None, ge=0)
+
+    @field_validator("code", "name")
+    @classmethod
+    def validate_non_empty(cls, v: str) -> str:
+        s = v.strip()
+        if len(s) < 2:
+            raise ValueError("Must contain at least 2 characters")
+        return s
+
+
+class AdminDepartmentUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    cost_center: str | None = Field(default=None, max_length=64)
+    budget_annual: decimal.Decimal | None = Field(default=None, ge=0)
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if len(s) < 2:
+            raise ValueError("Department name must contain at least 2 characters")
+        return s
+
+
+class AdminStatusToggle(BaseModel):
+    is_active: bool
+
+
+class AdminDepartmentOut(BaseModel):
+    id: int
+    code: str
+    name: str
+    cost_center: str | None = None
+    budget_annual: float | None = None
+    is_active: bool
+    user_count: int = 0
+    created_at: datetime
+
+
+class AdminDepartmentListResponse(BaseModel):
+    items: list[AdminDepartmentOut]
+    total: int
+
+
+class AssetCategoryCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=32)
+    name: str = Field(min_length=2, max_length=120)
+    asset_class: Literal["Non-Consumable", "Consumable"] = "Non-Consumable"
+    sub_category: str | None = Field(default=None, max_length=120)
+    default_depreciation: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+
+    @field_validator("code", "name")
+    @classmethod
+    def validate_non_empty(cls, v: str) -> str:
+        s = v.strip()
+        if len(s) < 2:
+            raise ValueError("Must contain at least 2 characters")
+        return s
+
+
+class AssetCategoryUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    asset_class: Literal["Non-Consumable", "Consumable"] | None = None
+    sub_category: str | None = Field(default=None, max_length=120)
+    default_depreciation: str | None = Field(default=None, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if len(s) < 2:
+            raise ValueError("Category name must contain at least 2 characters")
+        return s
+
+
+class AssetCategoryOut(BaseModel):
+    id: int
+    code: str
+    name: str
+    asset_class: str
+    sub_category: str | None = None
+    default_depreciation: str | None = None
+    description: str | None = None
+    is_active: bool
+    asset_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class AssetCategoryListResponse(BaseModel):
+    items: list[AssetCategoryOut]
+    total: int
+
+
+SiteTypeValue = Literal["Office", "Lab", "Warehouse", "Server Room", "Workshop", "Other"]
+
+
+class FacilityLocationCreate(BaseModel):
+    code: str = Field(min_length=2, max_length=32)
+    name: str = Field(min_length=2, max_length=160)
+    site_type: SiteTypeValue = "Office"
+    building: str | None = Field(default=None, max_length=120)
+    floor_or_zone: str | None = Field(default=None, max_length=120)
+    address: str | None = Field(default=None, max_length=255)
+
+    @field_validator("code", "name")
+    @classmethod
+    def validate_non_empty(cls, v: str) -> str:
+        s = v.strip()
+        if len(s) < 2:
+            raise ValueError("Must contain at least 2 characters")
+        return s
+
+
+class FacilityLocationUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=160)
+    site_type: SiteTypeValue | None = None
+    building: str | None = Field(default=None, max_length=120)
+    floor_or_zone: str | None = Field(default=None, max_length=120)
+    address: str | None = Field(default=None, max_length=255)
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        s = v.strip()
+        if len(s) < 2:
+            raise ValueError("Location name must contain at least 2 characters")
+        return s
+
+
+class FacilityLocationOut(BaseModel):
+    id: int
+    code: str
+    name: str
+    site_type: str
+    building: str | None = None
+    floor_or_zone: str | None = None
+    address: str | None = None
+    is_active: bool
+    asset_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class FacilityLocationListResponse(BaseModel):
+    items: list[FacilityLocationOut]
+    total: int
+
+
+class OrganizationSettingOut(BaseModel):
+    id: int
+    setting_key: str
+    setting_value: str
+    value_type: str
+    category: str
+    label: str
+    description: str | None = None
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OrganizationSettingsUpdateItem(BaseModel):
+    setting_key: str = Field(min_length=1, max_length=120)
+    setting_value: str | int | float | bool
+
+
+class OrganizationSettingsUpdate(BaseModel):
+    settings: list[OrganizationSettingsUpdateItem] = Field(min_length=1)
+
+
+class OrganizationSettingsResponse(BaseModel):
+    items: list[OrganizationSettingOut]
+    total: int
+
+
+class AdminOverviewResponse(BaseModel):
+    total_departments: int
+    active_departments: int
+    total_categories: int
+    active_categories: int
+    total_locations: int
+    active_locations: int
+    total_settings: int
+    total_assets: int
+    total_consumables: int
 
 
 

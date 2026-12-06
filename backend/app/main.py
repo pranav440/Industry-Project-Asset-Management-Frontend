@@ -12,21 +12,24 @@ from app.database import (
     ensure_consumable_audit_schema,
     ensure_asset_valuation_schema,
     ensure_department_and_user_schema,
+    ensure_maintenance_and_admin_schema,
     ensure_notification_schema,
     ensure_request_attachment_schema,
     ensure_request_metadata_schema,
 )
+from app.routers import administration
 from app.routers import assets
 from app.routers import auth
 from app.routers import consumables
 from app.routers import dashboard
 from app.routers import departments
 from app.routers import gate_passes
+from app.routers import maintenance
 from app.routers import notifications
 from app.routers import reports
 from app.routers import requests
 from app.routers import superadmin
-from app.seed import seed_demo_assets, seed_development_demo_data, seed_users
+from app.seed import seed_administration_master_data, seed_demo_assets, seed_development_demo_data, seed_users
 
 
 @asynccontextmanager
@@ -38,9 +41,11 @@ async def lifespan(_app: FastAPI):
     ensure_asset_valuation_schema()
     ensure_department_and_user_schema()
     ensure_notification_schema()
+    ensure_maintenance_and_admin_schema()
     db = SessionLocal()
     try:
         seed_users(db)
+        seed_administration_master_data(db)
         seed_demo_assets(db)
         seed_development_demo_data(db)
     finally:
@@ -65,6 +70,8 @@ app.include_router(requests.router)
 app.include_router(gate_passes.router)
 app.include_router(dashboard.router)
 app.include_router(departments.router)
+app.include_router(administration.router)
+app.include_router(maintenance.router)
 app.include_router(notifications.router)
 app.include_router(reports.router)
 app.include_router(superadmin.router)
