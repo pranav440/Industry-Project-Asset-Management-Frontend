@@ -1214,6 +1214,7 @@ def test_asset_custodian_department_qr_and_reassign_custodian_workflow():
     scan_initial = client.post("/api/assets/scan-qr", json={"qr_code": initial_payload})
     assert scan_initial.status_code == 200
     assert scan_initial.json()["department"] == "Platform Engineering"
+    assert scan_initial.json()["assigned_department"] == "Platform Engineering"
     assert scan_initial.json()["stale_label"] is False
 
     # 2. Custodian directory lists active users for Admin, blocks Employee
@@ -1287,6 +1288,133 @@ def test_asset_custodian_department_qr_and_reassign_custodian_workflow():
         json={"custodian": "Another User"},
     )
     assert conflict_res.status_code == 409
+
+
+def test_legacy_asset_qr_backfill_and_refresh_endpoint():
+    import base64
+    import io
+    from datetime import datetime
+    from PIL import Image
+    from sqlalchemy import select
+    from app.deps import get_current_user
+    from app.models import AuditLog
+    from app.routers.assets import _build_asset_qr_text, _qr_data_url
+    from app.seed import backfill_all_asset_qrs
+
+    client, session_factory, admin, employee = make_client()
+
+    with session_factory() as db:
+        db.add(
+            User(
+                email="priya.legacy@assetmx.local",
+                full_name="Priya Nair",
+                employee_id="EMP001",
+                password_hash="x",
+                role=UserRole.employee,
+                designation="HR Manager",
+                department="Human Resources",
+            )
+        )
+        legacy_1_png = _qr_data_url("assetmx:AST-LEGACY01")
+        legacy_1 = Asset(
+            asset_id="AST-LEGACY01",
+            name="Legacy Scanner Laptop",
+            category="Hardware",
+            location="HR Room",
+            custodian="Priya Nair",
+            custodian_id=None,
+            custodian_designation=None,
+            custodian_department=None,
+            purchase_date=datetime(2025, 5, 1),
+            vendor_name="Dell",
+            total_cost="85000",
+            warranty_period="3 Years",
+            status=AssetStatus.active,
+            qr_code_value="assetmx:AST-LEGACY01",
+            qr_code_data_url=legacy_1_png,
+        )
+        legacy_2_png = _qr_data_url("assetmx:AST-LEGACY02:tok999")
+        legacy_2 = Asset(
+            asset_id="AST-LEGACY02",
+            name="Legacy Desk Dock",
+            category="Peripherals",
+            location="Finance Desk",
+            custodian="Priya Nair",
+            custodian_id="EMP001",
+            custodian_designation="HR Manager",
+            custodian_department="Human Resources",
+            purchase_date=datetime(2025, 6, 1),
+            vendor_name="Lenovo",
+            total_cost="18000",
+            warranty_period="2 Years",
+            status=AssetStatus.active,
+            qr_code_value="assetmx:AST-LEGACY02:tok999",
+            qr_code_data_url=legacy_2_png,
+        )
+        db.add_all([legacy_1, legacy_2])
+        db.commit()
+
+        updated_rows = backfill_all_asset_qrs(db)
+        assert updated_rows >= 2
+
+        db.refresh(legacy_1)
+        assert legacy_1.qr_code_value.startswith("assetmx:AST-LEGACY01:")
+        assert len(legacy_1.qr_code_value.split(":")) == 3
+        assert legacy_1.custodian_id == "EMP001"
+        assert legacy_1.custodian_designation == "HR Manager"
+        assert legacy_1.custodian_department == "Human Resources"
+        assert legacy_1.qr_code_data_url != legacy_1_png
+
+        expected_text_1 = _build_asset_qr_text(legacy_1)
+        for required_line in (
+            "Asset ID: AST-LEGACY01",
+            "Assigned Person ID: EMP001",
+            "Asset Name: Legacy Scanner Laptop",
+            "Assigned Person: Priya Nair — HR Manager",
+            "Assigned Department: Human Resources",
+            "Assigned Location: HR Room",
+            f"Verification Token: {legacy_1.qr_code_value}",
+        ):
+            assert required_line in expected_text_1
+        assert legacy_1.qr_code_data_url == _qr_data_url(expected_text_1)
+
+        # Verify PNG payload decodes cleanly as an image
+        png_bytes = base64.b64decode(legacy_1.qr_code_data_url.split(",", 1)[1])
+        img = Image.open(io.BytesIO(png_bytes))
+        assert img.format == "PNG"
+        assert img.size[0] > 0 and img.size[1] > 0
+
+        # Restore legacy_2 PNG to simulate untouched row fetched via GET /api/assets/{asset_id}
+        legacy_2.qr_code_data_url = legacy_2_png
+        db.commit()
+
+    get_res = client.get("/api/assets/AST-LEGACY02")
+    assert get_res.status_code == 200
+    get_json = get_res.json()
+    assert get_json["qr_code_data_url"] != legacy_2_png
+    assert "Assigned Department: Human Resources" in get_json["qr_payload_text"]
+
+    # Non-admin cannot invoke refresh-qr
+    client.app.dependency_overrides[get_current_user] = lambda: employee
+    assert client.post("/api/assets/AST-LEGACY02/refresh-qr").status_code == 403
+    client.app.dependency_overrides[get_current_user] = lambda: admin
+
+    refresh_res = client.post("/api/assets/AST-LEGACY02/refresh-qr")
+    assert refresh_res.status_code == 200
+    refreshed = refresh_res.json()
+    assert refreshed["qr_code_value"] == "assetmx:AST-LEGACY02:tok999"
+    assert refreshed["qr_code_data_url"] == get_json["qr_code_data_url"]
+    assert f"Verification Token: {refreshed['qr_code_value']}" in refreshed["qr_payload_text"]
+
+    with session_factory() as db:
+        audit = db.scalar(
+            select(AuditLog).where(
+                AuditLog.asset_identifier == "AST-LEGACY02",
+                AuditLog.action == "QR label refreshed",
+            )
+        )
+        assert audit is not None
+
 
 
 

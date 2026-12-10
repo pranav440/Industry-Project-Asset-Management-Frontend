@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getUser, clearSession, type UserRole, type AuthUser } from '../auth/session';
 import { updateCurrentUserProfile } from '../api/auth';
+import { AssetQrScanModal } from './AssetQrScanModal';
 
 interface HeaderProps {
   onSearch?: (query: string) => void;
   searchValue?: string;
+  onScanQrClick?: () => void;
   onNotificationsClick?: () => void;
   onHelpClick?: () => void;
   onProfileClick?: () => void;
@@ -18,6 +20,7 @@ interface HeaderProps {
 export const Header: React.FC<HeaderProps> = ({
   onSearch,
   searchValue,
+  onScanQrClick,
   onNotificationsClick,
   onHelpClick,
   onProfileClick,
@@ -28,6 +31,7 @@ export const Header: React.FC<HeaderProps> = ({
   role,
 }) => {
   const [internalVal, setInternalVal] = useState(searchValue ?? '');
+  const [isScanModalOpen, setIsScanModalOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [editName, setEditName] = useState('');
@@ -161,28 +165,53 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   return (
-    <header className="amx-app-header" role="banner">
-      {/* Search Input */}
-      <div className="amx-header-search-wrap">
-        <span className="material-symbols-outlined amx-search-icon" aria-hidden="true">
-          search
-        </span>
-        <input
-          type="search"
-          className="amx-search-input"
-          placeholder={resolvedPlaceholder}
-          value={internalVal}
-          onChange={handleChange}
-          aria-label={resolvedPlaceholder}
-        />
-      </div>
+    <>
+      <header className="amx-app-header" role="banner">
+        {/* Search Input */}
+        <div className="amx-header-search-wrap">
+          <span className="material-symbols-outlined amx-search-icon" aria-hidden="true">
+            search
+          </span>
+          <input
+            type="search"
+            className="amx-search-input"
+            placeholder={resolvedPlaceholder}
+            value={internalVal}
+            onChange={handleChange}
+            aria-label={resolvedPlaceholder}
+          />
+        </div>
 
-      {/* Action Controls & Profile */}
-      <div className="amx-header-actions">
-        <button
-          type="button"
-          className="amx-header-btn"
-          aria-label="1 unread notification"
+        {/* Action Controls & Profile */}
+        <div className="amx-header-actions">
+          <button
+            type="button"
+            className="amx-header-btn"
+            aria-label="Scan QR"
+            title="Scan Asset QR Code"
+            onClick={() => {
+              if (onScanQrClick) {
+                onScanQrClick();
+              } else {
+                setIsScanModalOpen(true);
+              }
+            }}
+            style={{
+              width: 'auto',
+              padding: '0 10px',
+              gap: '6px',
+              display: 'inline-flex',
+              alignItems: 'center',
+            }}
+          >
+            <span className="material-symbols-outlined" aria-hidden="true">qr_code_scanner</span>
+            <span style={{ fontSize: '12.5px', fontWeight: 600 }}>Scan QR</span>
+          </button>
+
+          <button
+            type="button"
+            className="amx-header-btn"
+            aria-label="1 unread notification"
           title="Notifications"
           onClick={onNotificationsClick}
         >
@@ -532,6 +561,20 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
     </header>
+
+      <AssetQrScanModal
+        isOpen={isScanModalOpen}
+        onClose={() => setIsScanModalOpen(false)}
+        onOpenAsset={
+          resolvedRole === 'admin'
+            ? (assetId) => {
+                window.history.pushState({}, '', `/assets/${encodeURIComponent(assetId)}`);
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            : undefined
+        }
+      />
+    </>
   );
 };
 

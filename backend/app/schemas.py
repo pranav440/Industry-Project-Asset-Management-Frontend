@@ -265,6 +265,7 @@ class AssetQrScanResponse(BaseModel):
     assigned_person_display: str
     assigned_location: str
     department: str | None = None
+    assigned_department: str | None = None
     category: str | None = None
     status: str
     qr_code_value: str

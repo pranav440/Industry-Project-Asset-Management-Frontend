@@ -2,22 +2,43 @@ import React from 'react';
 import type { AssetQrScanResponse } from '../api/assetApi';
 import './AssetQrScanCard.css';
 
+export type QrVerificationState = 'verified' | 'verifying' | 'local-preview';
+
 export interface AssetQrScanCardProps {
   data: AssetQrScanResponse;
   onOpenAsset?: (assetId: string) => void;
   compact?: boolean;
+  verificationState?: QrVerificationState;
+  verificationNote?: string | null;
 }
 
 export const AssetQrScanCard: React.FC<AssetQrScanCardProps> = ({
   data,
   onOpenAsset,
   compact = false,
+  verificationState = 'verified',
+  verificationNote = null,
 }) => {
   const personDisplay =
     data.assigned_person_display ||
     (data.assigned_designation
       ? `${data.assigned_person_name} — ${data.assigned_designation}`
       : data.assigned_person_name);
+  const resolvedDepartment = data.assigned_department || data.department || 'Unassigned';
+
+  const badgeClass =
+    verificationState === 'verifying'
+      ? 'amx-qr-identity-badge amx-qr-identity-badge--verifying'
+      : verificationState === 'local-preview'
+        ? 'amx-qr-identity-badge amx-qr-identity-badge--local'
+        : 'amx-qr-identity-badge';
+
+  const badgeLabel =
+    verificationState === 'verifying'
+      ? 'Verifying Registry...'
+      : verificationState === 'local-preview'
+        ? 'Embedded QR Preview'
+        : 'Verified Asset QR';
 
   return (
     <section
@@ -27,11 +48,15 @@ export const AssetQrScanCard: React.FC<AssetQrScanCardProps> = ({
     >
       <div className="amx-qr-identity-header">
         <div className="amx-qr-identity-title-row">
-          <span className="amx-qr-identity-badge">
+          <span className={badgeClass}>
             <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>
-              verified
+              {verificationState === 'verifying'
+                ? 'sync'
+                : verificationState === 'local-preview'
+                  ? 'qr_code_2'
+                  : 'verified'}
             </span>
-            Verified Asset QR
+            {badgeLabel}
           </span>
           <span className="amx-qr-identity-status">{data.status}</span>
         </div>
@@ -59,6 +84,15 @@ export const AssetQrScanCard: React.FC<AssetQrScanCardProps> = ({
         </div>
       )}
 
+      {verificationNote && verificationState === 'local-preview' && (
+        <div className="amx-qr-local-note" role="status">
+          <span className="material-symbols-outlined" style={{ fontSize: '17px' }}>
+            info
+          </span>
+          <span>{verificationNote}</span>
+        </div>
+      )}
+
       <div className="amx-qr-identity-grid">
         <div className="amx-qr-identity-field">
           <span className="amx-qr-identity-label">Asset ID</span>
@@ -78,7 +112,7 @@ export const AssetQrScanCard: React.FC<AssetQrScanCardProps> = ({
         </div>
         <div className="amx-qr-identity-field">
           <span className="amx-qr-identity-label">Assigned Department</span>
-          <span className="amx-qr-identity-value">{data.department || 'Unassigned'}</span>
+          <span className="amx-qr-identity-value">{resolvedDepartment}</span>
         </div>
         <div className="amx-qr-identity-field">
           <span className="amx-qr-identity-label">Assigned Location</span>
@@ -89,7 +123,7 @@ export const AssetQrScanCard: React.FC<AssetQrScanCardProps> = ({
       <div className="amx-qr-identity-meta">
         <span>
           {data.category ? `Category: ${data.category}` : 'AssetMX Verified'}
-          {data.department ? ` • Department: ${data.department}` : ''}
+          {resolvedDepartment && resolvedDepartment !== 'Unassigned' ? ` • Department: ${resolvedDepartment}` : ''}
         </span>
         <span style={{ fontFamily: 'monospace' }}>Token: {data.qr_code_value}</span>
       </div>

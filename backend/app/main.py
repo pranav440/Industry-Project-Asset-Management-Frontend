@@ -31,7 +31,13 @@ from app.routers import notifications
 from app.routers import reports
 from app.routers import requests
 from app.routers import superadmin
-from app.seed import seed_administration_master_data, seed_demo_assets, seed_development_demo_data, seed_users
+from app.seed import (
+    backfill_all_asset_qrs,
+    seed_administration_master_data,
+    seed_demo_assets,
+    seed_development_demo_data,
+    seed_users,
+)
 
 
 @asynccontextmanager
@@ -52,6 +58,7 @@ async def lifespan(_app: FastAPI):
         seed_administration_master_data(db)
         seed_demo_assets(db)
         seed_development_demo_data(db)
+        backfill_all_asset_qrs(db)
     finally:
         db.close()
     yield

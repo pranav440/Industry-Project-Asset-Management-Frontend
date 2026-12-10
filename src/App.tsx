@@ -44,6 +44,8 @@ import { SuperAdminSystemConfigPage } from './pages/SuperAdminSystemConfig';
 import { SuperAdminPlatformAnalyticsPage } from './pages/SuperAdminPlatformAnalytics';
 import { clearSession, getToken, getTokenExpiry, getUser, replaceUser } from './auth/session';
 import { fetchCurrentUser } from './api/auth';
+import { DashboardLayout } from './layouts/DashboardLayout';
+import { AssetQrScanModal } from './components/AssetQrScanModal';
 
 
 type Route =
@@ -72,6 +74,7 @@ type Route =
   | 'gate-pass'
   | 'gate-pass-details'
   | 'gate-verification'
+  | 'scan-qr'
   | 'entry-exit-logs'
   | 'security-incidents'
   | 'reports'
@@ -158,6 +161,9 @@ function currentRoute(): {
     }
     if (path === '/gate-verification' || path === '/gate-verification/') {
       return { name: 'gate-verification' };
+    }
+    if (path === '/scan-qr' || path === '/scan-qr/') {
+      return { name: 'scan-qr' };
     }
     if (path === '/entry-exit-logs' || path === '/entry-exit-logs/' || path === '/logs' || path === '/logs/') {
       return { name: 'entry-exit-logs' };
@@ -370,6 +376,7 @@ export default function App() {
         route !== 'my-assigned-assets' &&
         route !== 'my-consumption' &&
         route !== 'request-details' &&
+        route !== 'scan-qr' &&
         route !== 'login' &&
         route !== 'forgot-password'
       ) {
@@ -384,6 +391,7 @@ export default function App() {
         route !== 'security-incidents' &&
         route !== 'gate-pass' &&
         route !== 'gate-pass-details' &&
+        route !== 'scan-qr' &&
         route !== 'login' &&
         route !== 'forgot-password'
       ) {
@@ -396,6 +404,7 @@ export default function App() {
         route !== 'gate-pass' &&
         route !== 'gate-pass-details' &&
         route !== 'movement' &&
+        route !== 'scan-qr' &&
         route !== 'login' &&
         route !== 'forgot-password'
       ) {
@@ -424,6 +433,11 @@ export default function App() {
   }, [route, sessionChecked]);
 
   const handleSubRouteNav = (subRoute: string) => {
+    if (subRoute === 'scan-qr') {
+      navigate('/scan-qr');
+      return;
+    }
+
     if (currentUser?.role === 'superadmin') {
       if (subRoute === 'superadmin/users' || subRoute === 'superadmin-users' || subRoute === 'users') {
         navigate('/superadmin/users');
@@ -561,6 +575,30 @@ export default function App() {
 
   if (!sessionChecked) {
     return null;
+  }
+
+  // Global Scan Asset QR Route (Accessible to all 5 authenticated roles)
+  if (route === 'scan-qr' && getToken()) {
+    return (
+      <DashboardLayout
+        role={currentUser?.role}
+        onNavigate={handleSubRouteNav}
+        onSignOut={signOut}
+      >
+        <div style={{ padding: '12px 0' }}>
+          <AssetQrScanModal
+            isOpen={true}
+            standalone={true}
+            onClose={() => navigate('/dashboard')}
+            onOpenAsset={
+              currentUser?.role === 'admin'
+                ? (assetId) => navigate(`/assets/${encodeURIComponent(assetId)}`)
+                : undefined
+            }
+          />
+        </div>
+      </DashboardLayout>
+    );
   }
 
   // Guard Role Route Boundary: Guard Dashboard and Gate Pass workflows

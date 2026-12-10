@@ -2,10 +2,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { AssetQrScanCard } from '../../components/AssetQrScanCard';
 import { AssetQrScanModal } from '../../components/AssetQrScanModal';
+import { Header } from '../../components/Header';
 import { AddNewAssetPage } from '../AddNewAsset';
 import { AssetDetailsPage } from '../AssetDetails';
 import { AssetsPage } from '../Assets';
 import * as assetApi from '../../api/assetApi';
+import * as session from '../../auth/session';
+
+const { mockScanFile, mockStart, mockStop, mockClear } = vi.hoisted(() => ({
+  mockScanFile: vi.fn(),
+  mockStart: vi.fn().mockResolvedValue(undefined),
+  mockStop: vi.fn().mockResolvedValue(undefined),
+  mockClear: vi.fn(),
+}));
 
 vi.mock('../../auth/session', () => ({
   getUser: vi.fn().mockReturnValue({
@@ -16,14 +25,16 @@ vi.mock('../../auth/session', () => ({
     role: 'admin',
   }),
   getToken: vi.fn().mockReturnValue('mock-jwt-token'),
+  clearSession: vi.fn(),
 }));
 
 vi.mock('html5-qrcode', () => ({
-  Html5Qrcode: vi.fn().mockImplementation(() => ({
-    start: vi.fn().mockResolvedValue(undefined),
-    stop: vi.fn().mockResolvedValue(undefined),
-    clear: vi.fn(),
-  })),
+  Html5Qrcode: class MockHtml5Qrcode {
+    start = mockStart;
+    stop = mockStop;
+    clear = mockClear;
+    scanFile = mockScanFile;
+  },
 }));
 
 vi.mock('../../api/assetApi', async () => {
@@ -37,6 +48,7 @@ vi.mock('../../api/assetApi', async () => {
     getAssetValuations: vi.fn(),
     listCustodianDirectory: vi.fn(),
     reassignCustodian: vi.fn(),
+    refreshAssetQr: vi.fn(),
   };
 });
 
@@ -60,6 +72,14 @@ const sampleScanResponse: assetApi.AssetQrScanResponse = {
 describe('Asset QR Identity Display & Scan Flow (SRS QR-03)', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(session.getUser).mockReturnValue({
+      id: 1,
+      full_name: 'System Administrator',
+      email: 'admin@assetmx.local',
+      employee_id: 'ADM001',
+      role: 'admin',
+    });
+    vi.mocked(session.getToken).mockReturnValue('mock-jwt-token');
     vi.mocked(assetApi.listAssets).mockResolvedValue({
       items: [],
       total: 0,
@@ -352,6 +372,147 @@ describe('Asset QR Identity Display & Scan Flow (SRS QR-03)', () => {
     await waitFor(() => {
       expect(screen.getAllByText('Human Resources').length).toBeGreaterThanOrEqual(1);
       expect(screen.getByText('Custodian reassigned')).toBeDefined();
+    });
+  });
+
+  it('decodes uploaded QR image via Html5Qrcode.scanFile and renders all 6 identity fields', async () => {
+    const multiLineQr = [
+      'Asset ID: AST-001',
+      'Assigned Person ID: EMP001',
+      'Asset Name: Dell Latitude 5540',
+      'Assigned Person: Priya Nair — HR Manager',
+      'Assigned Department: HR',
+      'Assigned Location: HR Room',
+      'Verification Token: assetmx:AST-001:deadbeef',
+    ].join('\n');
+
+    mockScanFile.mockResolvedValueOnce(multiLineQr);
+    vi.mocked(assetApi.scanAssetQr).mockResolvedValueOnce(sampleScanResponse);
+
+    render(<AssetQrScanModal isOpen={true} onClose={vi.fn()} />);
+
+    const fileInput = screen.getByLabelText(/upload qr code image file/i) as HTMLInputElement;
+    const fakePng = new File(['png-bytes'], 'AST-001-qr-label.png', { type: 'image/png' });
+    fireEvent.change(fileInput, { target: { files: [fakePng] } });
+
+    await waitFor(() => {
+      expect(mockScanFile).toHaveBeenCalledWith(fakePng, false);
+      expect(vi.mocked(assetApi.scanAssetQr)).toHaveBeenCalledWith(multiLineQr);
+      expect(screen.getByTestId('asset-qr-identity-card')).toBeDefined();
+    });
+
+    expect(screen.getByText('AST-001')).toBeDefined();
+    expect(screen.getByText('Priya Nair (HR Manager)')).toBeDefined();
+    expect(screen.getByText('HR Room')).toBeDefined();
+    expect(screen.getByText('HR')).toBeDefined();
+  });
+
+  it('shows instant embedded preview card on paste even when backend verification is offline', async () => {
+    const offlineMultiLine = [
+      'Asset ID: AST-777',
+      'Assigned Person ID: EMP777',
+      'Asset Name: ThinkPad T14',
+      'Assigned Person: Arjun Verma — Staff Engineer',
+      'Assigned Department: Engineering',
+      'Assigned Location: Wing B Floor 3',
+      'Verification Token: assetmx:AST-777:cafe1234',
+    ].join('\n');
+
+    vi.mocked(assetApi.scanAssetQr).mockRejectedValueOnce(new Error('Network unavailable'));
+
+    render(<AssetQrScanModal isOpen={true} onClose={vi.fn()} />);
+
+    const textarea = screen.getByLabelText(/manual qr payload or verification token/i);
+    fireEvent.paste(textarea, {
+      clipboardData: { getData: () => offlineMultiLine },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('asset-qr-identity-card')).toBeDefined();
+    });
+
+    expect(screen.getByText('AST-777')).toBeDefined();
+    expect(screen.getByText('EMP777')).toBeDefined();
+    expect(screen.getByText('ThinkPad T14')).toBeDefined();
+    expect(screen.getByText('Arjun Verma (Staff Engineer)')).toBeDefined();
+    expect(screen.getByText('Engineering')).toBeDefined();
+    expect(screen.getByText('Wing B Floor 3')).toBeDefined();
+    expect(screen.getByText(/embedded qr preview/i)).toBeDefined();
+  });
+
+  it('opens Scan Asset QR modal from the global Header button across roles', () => {
+    render(<Header role="employee" userName="Priya Nair" />);
+
+    const headerScanBtn = screen.getByRole('button', { name: /^scan qr$/i });
+    fireEvent.click(headerScanBtn);
+
+    expect(screen.getByRole('dialog')).toBeDefined();
+    expect(screen.getByRole('heading', { name: /scan asset qr code/i })).toBeDefined();
+  });
+
+  it('calls refreshAssetQr when clicking Refresh QR Label on AssetDetailsPage', async () => {
+    const legacyAsset: assetApi.AssetRecord = {
+      asset_id: 'AST-0EA2322B259F',
+      name: 'Precision Workstation',
+      status: 'Active',
+      category: 'Hardware',
+      specification: '32GB RAM',
+      serial_number: 'SN-0EA2',
+      location: 'Engineering Bay 2',
+      custodian: 'Priya Nair',
+      custodian_id: 'EMP001',
+      custodian_designation: 'HR Manager',
+      custodian_department: 'Human Resources',
+      purchase_date: '2026-01-10',
+      vendor_name: 'Dell',
+      total_cost: '98000',
+      warranty_period: '3 Years',
+      invoice_reference: null,
+      depreciation: null,
+      allocation_date: null,
+      documents: null,
+      qr_code_value: 'assetmx:AST-0EA2322B259F:abc',
+      qr_code_data_url: 'data:image/png;base64,OLDIMG',
+      qr_payload_text: 'Asset ID: AST-0EA2322B259F',
+      movement_history: [],
+      maintenance_history: [],
+      audit_history: [],
+    };
+    const refreshedAsset: assetApi.AssetRecord = {
+      ...legacyAsset,
+      qr_code_data_url: 'data:image/png;base64,REFRESHED6FIELDS',
+    };
+
+    vi.mocked(assetApi.getAsset).mockResolvedValueOnce(legacyAsset);
+    vi.mocked(assetApi.getAssetValuations).mockResolvedValueOnce({
+      summary: {
+        asset_id: 'AST-0EA2322B259F',
+        assetId: 'AST-0EA2322B259F',
+        original_acquisition_cost: '₹98,000',
+        originalAcquisitionCost: '₹98,000',
+        current_recorded_value: '₹98,000',
+        currentRecordedValue: '₹98,000',
+        last_valuation_update: null,
+        lastValuationUpdate: null,
+        configured_depreciation_formula: null,
+        configuredDepreciationFormula: null,
+      },
+      items: [],
+      valuations: [],
+      history: [],
+      total: 0,
+    });
+    vi.mocked(assetApi.refreshAssetQr).mockResolvedValueOnce(refreshedAsset);
+
+    render(<AssetDetailsPage assetId="AST-0EA2322B259F" onNavigate={vi.fn()} onSignOut={vi.fn()} />);
+
+    const refreshBtn = await screen.findByRole('button', { name: /refresh qr label/i });
+    fireEvent.click(refreshBtn);
+
+    await waitFor(() => {
+      expect(vi.mocked(assetApi.refreshAssetQr)).toHaveBeenCalledWith('AST-0EA2322B259F');
+      const img = screen.getByAltText(/qr code for ast-0ea2322b259f/i) as HTMLImageElement;
+      expect(img.getAttribute('src')).toBe('data:image/png;base64,REFRESHED6FIELDS');
     });
   });
 });

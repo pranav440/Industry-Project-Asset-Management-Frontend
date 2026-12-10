@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+import uuid
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -32,7 +33,7 @@ from app.models import (
     User,
     UserRole,
 )
-from app.routers.assets import _asset_id, _build_asset_qr_text, _qr_data_url
+from app.routers.assets import _asset_id, _build_asset_qr_text, _qr_data_url, ensure_full_asset_qr
 from app.security import hash_password
 
 SEED_PASSWORD = "AssetMX@123"
@@ -306,7 +307,7 @@ def seed_demo_assets(db: Session) -> None:
         if (demo["name"], demo["purchase_order"]) in existing_keys:
             continue
         asset_id = _asset_id(db)
-        qr_value = f"assetmx:{asset_id}"
+        qr_value = f"assetmx:{asset_id}:{uuid.uuid4().hex}"
         matched_user = users_by_name.get(demo["custodian"].lower())
         custodian_id = matched_user.employee_id if matched_user else None
         custodian_designation = (
@@ -338,19 +339,44 @@ def seed_demo_assets(db: Session) -> None:
         db.add_all(assets_to_add)
         db.commit()
 
-    # Backfill custodian_id / custodian_designation and refresh QR sticker on existing seeded assets if missing
-    dirty = False
+    backfill_all_asset_qrs(db)
+
+
+def backfill_all_asset_qrs(db: Session) -> int:
+    """Backfill custodian metadata and upgrade every asset QR image to full 6-field PNGs."""
+    users = db.scalars(select(User)).all()
+    users_by_name = {u.full_name.lower(): u for u in users if u.full_name}
+    users_by_emp_id = {u.employee_id.lower(): u for u in users if u.employee_id}
+
+    updated_count = 0
     for asset in db.scalars(select(Asset)).all():
-        if not asset.custodian_id and asset.custodian:
+        row_dirty = False
+        matched_user = None
+        if asset.custodian_id:
+            matched_user = users_by_emp_id.get(asset.custodian_id.lower())
+        if matched_user is None and asset.custodian:
             matched_user = users_by_name.get(asset.custodian.lower())
-            if matched_user:
+
+        if matched_user is not None:
+            if not asset.custodian_id and matched_user.employee_id:
                 asset.custodian_id = matched_user.employee_id
-                if not asset.custodian_designation and matched_user.designation:
-                    asset.custodian_designation = matched_user.designation
-                asset.qr_code_data_url = _qr_data_url(_build_asset_qr_text(asset))
-                dirty = True
-    if dirty:
+                row_dirty = True
+            if not asset.custodian_designation and matched_user.designation:
+                asset.custodian_designation = matched_user.designation
+                row_dirty = True
+            if not asset.custodian_department and matched_user.department:
+                asset.custodian_department = matched_user.department
+                row_dirty = True
+
+        if ensure_full_asset_qr(asset):
+            row_dirty = True
+
+        if row_dirty:
+            updated_count += 1
+
+    if updated_count:
         db.commit()
+    return updated_count
 
 
 def _get_user_by_role(db: Session, role: UserRole) -> User | None:

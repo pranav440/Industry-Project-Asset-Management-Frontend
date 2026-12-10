@@ -409,6 +409,7 @@ export interface AssetQrScanResponse {
   assigned_person_display: string;
   assigned_location: string;
   department: string | null;
+  assigned_department?: string | null;
   category: string | null;
   status: string;
   qr_code_value: string;
@@ -508,6 +509,12 @@ export function scanAssetQr(qrCode: string): Promise<AssetQrScanResponse> {
   return request<AssetQrScanResponse>('/api/assets/scan-qr', {
     method: 'POST',
     body: JSON.stringify({ qr_code: qrCode }),
+  });
+}
+
+export function refreshAssetQr(assetId: string): Promise<AssetRecord> {
+  return request<AssetRecord>(`/api/assets/${encodeURIComponent(assetId)}/refresh-qr`, {
+    method: 'POST',
   });
 }
 

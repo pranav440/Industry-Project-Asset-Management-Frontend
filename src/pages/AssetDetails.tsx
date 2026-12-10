@@ -5,6 +5,7 @@ import {
   getAsset,
   updateAsset,
   reassignCustodian,
+  refreshAssetQr,
   listCustodianDirectory,
   getAssetValuations,
   recordAssetValuation,
@@ -57,6 +58,7 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
     serialNumber: '',
   });
   const [saving, setSaving] = useState(false);
+  const [isRefreshingQr, setIsRefreshingQr] = useState(false);
 
   // Reassign Custodian Modal State
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
@@ -612,6 +614,20 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
       setReassignError(err instanceof Error ? err.message : 'Failed to reassign custodian.');
     } finally {
       setIsReassigning(false);
+    }
+  };
+
+  const handleRefreshQr = async () => {
+    if (!asset || isRefreshingQr) return;
+    setIsRefreshingQr(true);
+    try {
+      const updated = await refreshAssetQr(asset.id);
+      setAsset(mapAssetRecord(updated));
+      showToast('QR label refreshed with all 6 asset identity fields.');
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Failed to refresh QR label.');
+    } finally {
+      setIsRefreshingQr(false);
     }
   };
 
@@ -1214,6 +1230,28 @@ export const AssetDetailsPage: React.FC<AssetDetailsPageProps> = ({
                 </span>
                 Download QR Label
               </a>
+            )}
+
+            {(currentUser?.role === 'admin' || currentUser?.role === 'superadmin') && (
+              <button
+                type="button"
+                className="amx-btn amx-btn-outline"
+                onClick={handleRefreshQr}
+                disabled={isRefreshingQr}
+                style={{
+                  marginTop: '8px',
+                  width: '100%',
+                  justifyContent: 'center',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '16px' }}>
+                  refresh
+                </span>
+                {isRefreshingQr ? 'Refreshing QR Label...' : 'Refresh QR Label'}
+              </button>
             )}
           </div>
         </div>

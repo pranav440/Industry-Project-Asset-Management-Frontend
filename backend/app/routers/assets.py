@@ -88,6 +88,22 @@ def _build_asset_qr_text(asset: Asset) -> str:
     )
 
 
+def ensure_full_asset_qr(asset: Asset, *, force_regenerate: bool = False) -> bool:
+    """Ensure an asset has a 3-part verification token and full 6-field PNG QR image."""
+    changed = False
+    raw_token = (asset.qr_code_value or "").strip()
+    if not raw_token or len(raw_token.split(":")) < 3:
+        asset.qr_code_value = f"assetmx:{asset.asset_id}:{uuid.uuid4().hex}"
+        changed = True
+
+    expected_png = _qr_data_url(_build_asset_qr_text(asset))
+    if force_regenerate or not (asset.qr_code_data_url or "").strip() or asset.qr_code_data_url != expected_png:
+        asset.qr_code_data_url = expected_png
+        changed = True
+
+    return changed
+
+
 def extract_verification_token(raw_qr: str | None) -> str:
     """Extract raw verification token from raw URN, JSON payload, or multi-line QR sticker text."""
     text = (raw_qr or "").strip()
@@ -308,7 +324,7 @@ def _to_response_with_history(
         assignedDate=assigned_date_str,
         documents=asset.documents,
         qr_code_value=asset.qr_code_value,
-        qr_code_data_url=asset.qr_code_data_url,
+        qr_code_data_url=asset.qr_code_data_url or _qr_data_url(_build_asset_qr_text(asset)),
         qr_payload_text=_build_asset_qr_text(asset),
         icon=icon_name,
         category_key=cat_key,
@@ -649,6 +665,7 @@ def scan_asset_qr(
         assigned_person_display=person_display,
         assigned_location=asset.location,
         department=department,
+        assigned_department=department or "Unassigned",
         category=asset.category,
         status=asset.status.value,
         qr_code_value=asset.qr_code_value,
@@ -686,6 +703,51 @@ def get_asset(
     if asset is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
     _check_asset_access(asset, current_user)
+    if ensure_full_asset_qr(asset):
+        db.commit()
+        db.refresh(asset)
+    movements, audits, maintenance = _asset_history(db, asset)
+    return _to_response_with_history(asset, movements, audits, maintenance)
+
+
+@router.post("/{asset_id}/refresh-qr", response_model=AssetOut)
+def refresh_asset_qr(
+    asset_id: str,
+    actor: User = Depends(require_admin_or_superadmin),
+    db: Session = Depends(get_db),
+) -> AssetOut:
+    asset = db.scalar(select(Asset).where(Asset.asset_id == asset_id).with_for_update())
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+
+    resolved_custodian, resolved_id, resolved_desig, resolved_dept = _resolve_custodian_details(
+        db,
+        custodian=asset.custodian,
+        custodian_id=asset.custodian_id,
+        custodian_designation=asset.custodian_designation,
+        custodian_department=asset.custodian_department,
+    )
+    asset.custodian = resolved_custodian
+    asset.custodian_id = resolved_id
+    asset.custodian_designation = resolved_desig
+    asset.custodian_department = resolved_dept
+
+    ensure_full_asset_qr(asset, force_regenerate=True)
+    db.add(
+        AuditLog(
+            action="QR label refreshed",
+            asset_identifier=asset.asset_id,
+            actor_user_id=actor.id,
+            before_state=None,
+            after_state={
+                "qr_code_value": asset.qr_code_value,
+                "qr_payload_text": _build_asset_qr_text(asset),
+            },
+            metadata_json={"triggered_by_role": actor.role.value},
+        )
+    )
+    db.commit()
+    db.refresh(asset)
     movements, audits, maintenance = _asset_history(db, asset)
     return _to_response_with_history(asset, movements, audits, maintenance)
 
